@@ -1281,7 +1281,7 @@ def batch_download_google_scholar(failed_entries, pdf_dir, logs, skip_validation
         pdf_path = os.path.join(pdf_dir, filename)
         
         # Já verifica se o arquivo foi baixado por outro método entre tentativas
-        if os.path.exists(pdf_path):
+        if _reuse_valid_pdf(pdf_path, skip_validation):
             print(f"PDF já baixado: {pdf_path}")
             logs["downloaded"].append(f"{doi} -> PDF baixado entre tentativas")
             continue
@@ -1318,7 +1318,7 @@ BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
 async def _playwright_fetch_one(context, doi, pdf_dir, skip_validation):
     """Resolve e baixa o PDF de UM artigo usando a sessão do navegador (acesso por IP)."""
     pdf_path = os.path.join(pdf_dir, sanitize_filename(doi) + ".pdf")
-    if os.path.exists(pdf_path):
+    if _reuse_valid_pdf(pdf_path, skip_validation):
         return True
 
     page = await context.new_page()
@@ -1811,7 +1811,7 @@ def batch_download_playwright_assisted(entries, pdf_dir, logs, skip_validation=F
             if not doi:
                 continue
             pdf_path = os.path.join(pdf_dir, sanitize_filename(doi) + ".pdf")
-            if os.path.exists(pdf_path):
+            if _reuse_valid_pdf(pdf_path, skip_validation):
                 downloaded.append(doi)
                 continue
 
@@ -1865,8 +1865,10 @@ def _cache_pdfs(entries, pdf_dir, *, store=False):
             elif os.path.isfile(path):
                 if validate_pdf_file(path)[0]:
                     cache.store(identifier, path, pin=True, historical=True)
-            else:
-                cache.restore(identifier, path)
+            elif cache.restore(identifier, path) and not validate_pdf_file(path)[0]:
+                # O cache pode conter arquivos aceitos antes da validação de conteúdo.
+                os.remove(path)
+                print(f"PDF do cache descartado por ser inválido: {identifier}")
         except OSError as exc:
             print(f"Cache de PDFs indisponível para {identifier}: {exc}")
 
@@ -1897,7 +1899,7 @@ def download_assisted(bibtex_path=None, pdf_dir=None, skip_validation=False):
         doi = (entry.get("doi") or "").strip()
         if not doi:
             continue
-        if not os.path.exists(os.path.join(pdf_dir, sanitize_filename(doi) + ".pdf")):
+        if not _reuse_valid_pdf(os.path.join(pdf_dir, sanitize_filename(doi) + ".pdf"), skip_validation):
             missing.append(entry)
 
     if not missing:
@@ -2139,7 +2141,7 @@ def _download_cdp_profile(entries, pdf_dir, logs, skip_validation, port, assiste
                 if not doi:
                     continue
                 pdf_path = os.path.join(pdf_dir, sanitize_filename(doi) + ".pdf")
-                if os.path.exists(pdf_path):
+                if _reuse_valid_pdf(pdf_path, skip_validation):
                     downloaded.append(doi)
                     continue
                 source_doi = doi.replace(r"\_", "_")

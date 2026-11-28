@@ -1,12 +1,14 @@
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-import fitz
+import pymupdf
 import pytest
 
 from src import DonwloadPapers as downloader
 from src.DonwloadPapers import _pdf_candidates, extract_pdf_from_html, validate_pdf_file
 from src.PDFValidation import elsevier_declared_page_count, is_elsevier_first_page_preview, is_supplement_file
+from src.PdfCache import PdfCache
 
 
 def test_rejects_malformed_file_with_pdf_header_and_footer(tmp_path):
@@ -17,7 +19,7 @@ def test_rejects_malformed_file_with_pdf_header_and_footer(tmp_path):
 
 def test_accepts_a_pdf_with_readable_page_objects(tmp_path):
     path = tmp_path / "valid.pdf"
-    with fitz.open() as document:
+    with pymupdf.open() as document:
         document.new_page().insert_text((60, 80), "A valid scholarly paper. " * 80)
         document.save(path)
     assert validate_pdf_file(str(path), min_size_bytes=0)[0]
@@ -25,7 +27,7 @@ def test_accepts_a_pdf_with_readable_page_objects(tmp_path):
 
 def test_rejects_pdf_preview_shorter_than_publisher_page_range(tmp_path):
     path = tmp_path / "preview.pdf"
-    with fitz.open() as document:
+    with pymupdf.open() as document:
         document.new_page().insert_text(
             (60, 80), "Future Generation Computer Systems 98 (2019) 238-251\nScienceDirect"
         )
@@ -37,7 +39,7 @@ def test_rejects_pdf_preview_shorter_than_publisher_page_range(tmp_path):
 
 def test_does_not_count_repository_cover_as_an_article_page(tmp_path):
     path = tmp_path / "cover-and-preview.pdf"
-    with fitz.open() as document:
+    with pymupdf.open() as document:
         document.new_page().insert_text((60, 80), "Repository cover")
         document.new_page().insert_text((60, 80), "Journal 98 (2019) 12-13\nScienceDirect")
         document.save(path)
@@ -48,7 +50,7 @@ def test_does_not_count_repository_cover_as_an_article_page(tmp_path):
 
 def test_rejects_an_editorial_notice_in_place_of_the_article(tmp_path):
     path = tmp_path / "notice.pdf"
-    with fitz.open() as document:
+    with pymupdf.open() as document:
         document.new_page().insert_text((60, 80), "Repository cover")
         document.new_page().insert_text(
             (60, 80), "WITHDRAWN: A scientific article\nThis article has been\nwithdrawn by the publisher."
@@ -218,3 +220,79 @@ def test_bibtex_escaped_doi_is_unescaped_in_requests(monkeypatch, tmp_path):
     download.assert_called_once_with("https://example.org/content.pdf",
                                      str(tmp_path / (downloader.sanitize_filename(original) + ".pdf")),
                                      skip_validation=False)
+
+
+def _write_pdf(path, *pages, **save_options):
+    with pymupdf.open() as document:
+        for text in pages:
+            document.new_page().insert_text((60, 80), text)
+        document.set_metadata({"title": "padding " * 200})
+        document.save(path, **save_options)
+    return path
+
+
+PREVIEW_TEXT = "Journal 98 (2019) 238-251\nScienceDirect"
+
+
+def test_rejects_password_protected_pdf(tmp_path):
+    path = _write_pdf(tmp_path / "protected.pdf", "Full paper",
+                      encryption=pymupdf.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="user")
+    valid, reason = validate_pdf_file(str(path))
+    assert not valid
+    assert "protegido" in reason
+
+
+def test_rejects_pdf_that_needs_structural_repair(tmp_path):
+    path = _write_pdf(tmp_path / "source.pdf", "Full paper")
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(re.sub(rb"startxref\s+\d+", b"startxref\n999999", path.read_bytes()))
+    valid, reason = validate_pdf_file(str(broken))
+    assert not valid
+    assert "corrompida" in reason
+
+
+def test_cache_restore_discards_an_invalid_cached_pdf(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANETA_CACHE_DIR", str(tmp_path / "cache"))
+    review = tmp_path / "review"
+    review.mkdir()
+    preview = _write_pdf(tmp_path / "preview.pdf", PREVIEW_TEXT)
+    article = _write_pdf(tmp_path / "article.pdf", "Full paper")
+    PdfCache().store("10.1/preview", preview, pin=True)
+    PdfCache().store("10.1/article", article, pin=True)
+
+    downloader._cache_pdfs([{"doi": "10.1/preview"}, {"doi": "10.1/article"}], str(review))
+
+    assert not (review / (downloader.sanitize_filename("10.1/preview") + ".pdf")).exists()
+    assert (review / (downloader.sanitize_filename("10.1/article") + ".pdf")).read_bytes() == article.read_bytes()
+
+
+def test_cache_does_not_store_an_invalid_pdf(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANETA_CACHE_DIR", str(tmp_path / "cache"))
+    doi = "10.1/preview"
+    review = tmp_path / "review"
+    review.mkdir()
+    _write_pdf(review / (downloader.sanitize_filename(doi) + ".pdf"), PREVIEW_TEXT)
+
+    downloader._cache_pdfs([{"doi": doi}], str(review), store=True)
+
+    assert not PdfCache().restore(doi, tmp_path / "restored.pdf")
+
+
+def test_assisted_mode_retries_an_invalid_existing_pdf(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANETA_CACHE_DIR", str(tmp_path / "cache"))
+    doi = "10.1/preview"
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    pdf_path = _write_pdf(pdf_dir / (downloader.sanitize_filename(doi) + ".pdf"), PREVIEW_TEXT)
+    bib = tmp_path / "papers.bib"
+    bib.write_text("@article{a1,\n title={Paper},\n doi={%s}\n}\n" % doi, encoding="utf-8")
+    received = []
+    monkeypatch.setattr("builtins.input", lambda _: "s")
+    monkeypatch.setattr(downloader, "batch_download_cdp",
+                        lambda entries, *args, **kwargs: received.extend(entries) or entries)
+
+    assert downloader.download_assisted(str(bib), str(pdf_dir))
+
+    assert [entry["doi"] for entry in received] == [doi]
+    assert not pdf_path.exists()
+    assert len(list(pdf_dir.glob("pdf-invalido-*/*.pdf"))) == 1
