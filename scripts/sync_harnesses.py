@@ -17,36 +17,60 @@ Usage:  python scripts/sync_harnesses.py           # write the stale or missing 
 Exit:   0 in sync | 1 drift found (with --check) or extra files to remove by hand
 """
 import argparse
+import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 IGNORED_NAMES = {"__pycache__", ".DS_Store"}
+IGNORED_SUFFIXES = (".pyc", ".swp", ".swo", "~")  # bytecode and editor files
+FRONTMATTER = re.compile(r"---\n(.*?\n)---(?:\n|\Z)(.*)", re.DOTALL)
+# Agent Skills spec: lowercase letters, digits and hyphens, equal to the folder name.
+SKILL_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 # Codex instructions keep the historical ASCII forms of these symbols.
 CODEX_SYMBOLS = {"→": "->", "—": "--", "✅": "[x]", "🔄": "[~]", "⏳": "[ ]", "─": "-"}
 ADAPTER_DIRS = {".claude/agents": "*.md", ".opencode/agents": "*.md", ".codex/agents": "*.toml"}
 
 
+def _read_frontmatter(path: Path) -> tuple[dict, str]:
+    match = FRONTMATTER.fullmatch(path.read_text(encoding="utf-8"))
+    if not match:
+        raise ValueError(f"{path}: the file must start with a YAML frontmatter between '---' lines")
+    meta = yaml.safe_load(match.group(1)) or {}
+    if not isinstance(meta, dict):
+        raise ValueError(f"{path}: the frontmatter must be a mapping")
+    return meta, match.group(2)
+
+
 def _read_agent(path: Path) -> tuple[dict, str]:
-    text = path.read_text(encoding="utf-8")
-    if not text.startswith("---\n"):
-        raise ValueError(f"{path}: missing YAML frontmatter")
-    _, header, body = text.split("---\n", 2)
-    meta = yaml.safe_load(header) or {}
+    meta, body = _read_frontmatter(path)
     for key in ("name", "description"):
         if not meta.get(key):
             raise ValueError(f"{path}: frontmatter needs '{key}'")
     if meta["name"] != path.stem:
         raise ValueError(f"{path}: name '{meta['name']}' differs from the file name")
+    for key in ("skills", "agents"):
+        items = meta.get(key, [])
+        if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+            raise ValueError(f"{path}: '{key}' must be a list of names")
     return meta, body
 
 
+def _check_skill(folder: Path) -> None:
+    if not SKILL_NAME.fullmatch(folder.name):
+        raise ValueError(f"{folder}: skill folder names use lowercase letters, digits and hyphens")
+    meta, _ = _read_frontmatter(folder / "SKILL.md")
+    if meta.get("name") != folder.name:
+        raise ValueError(f"{folder}/SKILL.md: name '{meta.get('name')}' differs from the folder name")
+
+
 def _one_line(text: str) -> str:
-    # Both adapters store the description in a double-quoted string.
-    return " ".join(str(text).split()).replace('"', "'")
+    # Both adapters store the description in a double-quoted string, where '\' escapes.
+    return " ".join(str(text).split()).replace("\\", "\\\\").replace('"', "'")
 
 
 def _appendix(meta: dict) -> str:
@@ -58,8 +82,13 @@ def _appendix(meta: dict) -> str:
 
 def opencode_agent(meta: dict, body: str) -> str:
     mode = "primary" if meta.get("agents") else "subagent"
-    return (f'---\ndescription: "{_one_line(meta["description"])}"\nmode: {mode}\n'
-            "permission:\n  edit: allow\n  bash: allow\n---\n" + body + _appendix(meta))
+    header = (f'description: "{_one_line(meta["description"])}"\nmode: {mode}\n'
+              "permission:\n  edit: allow\n  bash: allow\n")
+    try:
+        yaml.safe_load(header)
+    except yaml.YAMLError as error:
+        raise ValueError(f"agent {meta['name']}: invalid OpenCode frontmatter: {error}") from error
+    return f"---\n{header}---\n{body}{_appendix(meta)}"
 
 
 def codex_agent(meta: dict, body: str) -> str:
@@ -68,13 +97,18 @@ def codex_agent(meta: dict, body: str) -> str:
         instructions = instructions.replace(symbol, ascii_form)
     if '"""' in instructions:
         raise ValueError(f"agent {meta['name']}: instructions cannot contain '\"\"\"'")
-    instructions = instructions.replace("\\", "\\\\")
-    return (f'name = "{meta["name"]}"\ndescription = "{_one_line(meta["description"])}"\n\n'
-            f'developer_instructions = """\n{instructions}"""\n')
+    escaped = instructions.replace("\\", "\\\\")
+    text = (f'name = "{meta["name"]}"\ndescription = "{_one_line(meta["description"])}"\n\n'
+            f'developer_instructions = """\n{escaped}"""\n')
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ValueError(f"agent {meta['name']}: invalid Codex TOML: {error}") from error
+    return text
 
 
 def _is_ignored(path: Path) -> bool:
-    return any(part in IGNORED_NAMES for part in path.parts)
+    return any(part in IGNORED_NAMES or part.endswith(IGNORED_SUFFIXES) for part in path.parts)
 
 
 def expected_outputs(root: Path) -> dict[Path, tuple[bytes, Path | None]]:
@@ -84,8 +118,16 @@ def expected_outputs(root: Path) -> dict[Path, tuple[bytes, Path | None]]:
     outputs[root / "GEMINI.md"] = (rules.read_bytes(), rules)
 
     skills = root / ".agents/skills"
+    for folder in sorted(path for path in skills.iterdir()
+                         if path.is_dir() and not _is_ignored(path.relative_to(skills))):
+        _check_skill(folder)
     for source in sorted(skills.rglob("*")):
-        if source.is_file() and not _is_ignored(source.relative_to(skills)):
+        if _is_ignored(source.relative_to(skills)):
+            continue
+        if source.is_symlink():
+            # rglob does not enter linked folders, so their files would be lost.
+            raise ValueError(f"{source}: symbolic links are not supported; copy the files")
+        if source.is_file():
             outputs[root / ".claude/skills" / source.relative_to(skills)] = (source.read_bytes(), source)
 
     for source in sorted((root / ".agents/agents").glob("*.md")):

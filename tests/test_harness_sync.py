@@ -77,12 +77,57 @@ def test_adapters_carry_the_canonical_metadata(layout):
             assert (layout / ".claude/skills" / skill / "SKILL.md").exists()
 
 
-def test_codex_escapes_backslashes_and_rejects_triple_quotes():
-    meta = {"name": "demo", "description": 'Say "hi"'}
+def test_adapters_escape_backslashes_and_quotes():
+    meta = {"name": "demo", "description": 'Match \\d+ in "C:\\temp"'}
 
-    instructions = tomllib.loads(sync.codex_agent(meta, "\nUse C:\\path → done\n"))
+    codex = tomllib.loads(sync.codex_agent(meta, "\nUse C:\\path → done\n"))
+    opencode = yaml.safe_load(sync.opencode_agent(meta, "\nBody\n").split("---\n")[1])
 
-    assert instructions["description"] == "Say 'hi'"
-    assert instructions["developer_instructions"] == "Use C:\\path -> done\n"
-    with pytest.raises(ValueError):
-        sync.codex_agent(meta, 'Quote """ here')
+    assert codex["description"] == opencode["description"] == "Match \\d+ in 'C:\\temp'"
+    assert codex["developer_instructions"] == "Use C:\\path -> done\n"
+
+
+@pytest.mark.parametrize("body", ['Quote """ here', "Form feed \x0c here"])
+def test_codex_rejects_instructions_that_toml_cannot_hold(body):
+    with pytest.raises(ValueError, match="demo"):
+        sync.codex_agent({"name": "demo", "description": "Demo"}, body)
+
+
+@pytest.mark.parametrize("header, message", [
+    ("name: slr-search\ndescription: Demo\nskills: slr-status\n", "list of names"),
+    ("name: other\ndescription: Demo\n", "differs from the file name"),
+])
+def test_invalid_agent_frontmatter_is_rejected(tmp_path, header, message):
+    path = tmp_path / "slr-search.md"
+    path.write_text(f"---\n{header}---\nBody\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        sync._read_agent(path)
+
+
+def test_frontmatter_without_body_or_final_newline_is_read(tmp_path):
+    path = tmp_path / "slr-search.md"
+    path.write_text("---\nname: slr-search\ndescription: Demo\n---", encoding="utf-8")
+    assert sync._read_agent(path) == ({"name": "slr-search", "description": "Demo"}, "")
+
+
+def test_editor_files_are_not_copied(layout):
+    (layout / ".agents/skills/slr-status/.SKILL.md.swp").write_text("swap", encoding="utf-8")
+    (layout / ".agents/skills/slr-status/SKILL.md~").write_text("backup", encoding="utf-8")
+    assert sync.find_drift(layout) == []
+
+
+def test_skill_folder_must_match_its_name(layout):
+    (layout / ".agents/skills/slr-status").rename(layout / ".agents/skills/SLR-Status")
+    with pytest.raises(ValueError, match="lowercase"):
+        sync.find_drift(layout)
+
+
+def test_linked_skill_folder_is_rejected(layout, tmp_path_factory):
+    shared = tmp_path_factory.mktemp("shared") / "shared-skill"
+    shutil.copytree(layout / ".agents/skills/slr-status", shared)
+    skill = shared / "SKILL.md"
+    skill.write_text(skill.read_text(encoding="utf-8").replace("name: slr-status", "name: shared-skill", 1),
+                     encoding="utf-8")
+    (layout / ".agents/skills/shared-skill").symlink_to(shared, target_is_directory=True)
+    with pytest.raises(ValueError, match="symbolic links"):
+        sync.find_drift(layout)
