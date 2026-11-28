@@ -42,6 +42,27 @@ drafts, and validates.
    to merged metadata before deduplication. Use keyword groups over `title`, `abstract`,
    and `keywords`, with `year` or other protocol limits as needed. Search terms in
    `search_string` and vote thresholds in `filter_accept_results_llm*.yaml` serve separate stages.
+   Many databases return records without an abstract or keywords; `--enrich_async` fills
+   them before `--selection`. Without enrichment, a keyword group over `abstract` or
+   `keywords` finds empty fields, and the filter removes those records.
+
+### Other filters in `--selection`
+
+Besides `filter_string`, `--selection` also applies:
+
+- the word lists named in `.conf`: `PATH_INCLUDE_FILE` (keeps a record when a word appears
+  in its title, abstract, or keywords; it has an effect only when the include condition
+  does not keep every record), `PATH_EXLUDE_FILE` (removes a record in the same way), and
+  `PATH_EXLUDE_MANUAL_FILE` (removes a record by its title);
+- the include and exclude conditions and the regular expressions in
+  `config/Deprecated/DeprecatedConfigPythonFile/Config.py`;
+- the deduplication mode `TYPE_DEDUPLICATION` (`default`, or the slower `fuzzy`).
+
+The repository keeps the lists empty and the conditions neutral (include all, exclude
+none), so only the SQL decides the scope. The scope check below runs only the SQL. The
+validator warns when one of the lists is not empty, because the check would then not show
+all removals. Ask the human before filling a list or changing the conditions, and record
+the change in the protocol.
 
 ## Method
 
@@ -51,8 +72,10 @@ drafts, and validates.
 3. Draft `search_string` and the keyword SQL `filter_string`. Group synonyms with OR
    and combine essential concepts. Use `concat_ws(' ', title, abstract, keywords)` to handle
    missing fields and preserve the protocol's alternative routes.
-4. Run the SQL through Aneta on a frozen standardized BibTeX. Use the same snapshot for
-   the baseline and the draft. Save the retained and removed rows and examine both groups.
+4. Run the SQL through Aneta on a frozen standardized BibTeX of the **enriched** corpus.
+   Use the same snapshot for the baseline and the draft. Save the retained and removed rows
+   and examine both groups. Run the validator from the repository root, so it reads `.conf`
+   (or pass `--conf PATH`).
    ```bash
    PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
    "$PY" .agents/skills/slr-search-strategy/scripts/validate_search.py config/search_config.yaml \
@@ -74,7 +97,8 @@ drafts, and validates.
 - [ ] At least one database enabled; all enabled bases match the protocol.
 - [ ] `search_string` parses (balanced parentheses/quotes; valid operators).
 - [ ] Wildcards used only where supported (or accepted that they are stripped).
-- [ ] `filter_string` ran through Aneta on the frozen metadata and produced the audit CSV.
+- [ ] `filter_string` ran through Aneta on the frozen, enriched metadata and produced the audit CSV.
+- [ ] No `WARN` about the `--selection` word lists, or the human approved those lists.
 - [ ] The reduction, known positives removed, and impact of missing abstracts were recorded.
 - [ ] For every enabled base, its API key exists in `config/.env` (`IEEE_API_KEY`,
       `ELSEVIER_API_KEY`, `SPRINGER_API_KEY`, `WEB_OF_SCIENCE_KEY`; arXiv needs none).

@@ -73,7 +73,12 @@ meaningful. For full text, pick large-context models and keep `RATE_LIMIT` modes
    PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
    "$PY" .agents/skills/slr-llm-config/scripts/validate_llm_groups.py ABSTRACT FULL_TEXT
    ```
+   The validator also warns when `.data/OUTPUTS/raw_responses*/` holds vote folders of LLMs
+   outside the panel. The consolidation counts every folder there, so after a panel change
+   the human decides whether to archive the old folders or keep the old votes.
 4. Present the draft block; the human edits `config/.env` and approves.
+5. When the panel size changes, re-validate the inclusion clauses with
+   `validate_filter.py --panel-size N` (skill `slr-inclusion-criteria`).
 
 ## Quality checklist
 
@@ -81,6 +86,7 @@ meaningful. For full text, pick large-context models and keep `RATE_LIMIT` modes
 - [ ] Every client has provider, model, and an `*_API_KEY_ENV` pointing to a present var.
 - [ ] `LLM_OVERWRITE_<GROUP>=false` (resume enabled).
 - [ ] Validator reports all clients resolved; **no key value was printed**.
+- [ ] No warning about vote folders outside the panel, or the human chose to keep them.
 - [ ] `config/.env` not staged for commit.
 
 ## Outputs

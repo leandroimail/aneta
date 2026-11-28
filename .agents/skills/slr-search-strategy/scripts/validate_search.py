@@ -4,6 +4,10 @@
 Usage:   python validate_search.py config/search_config.yaml
          python validate_search.py config/search_config.yaml --bib select_bibs.bib --audit scope.csv
 Exit:    0 valid | 1 invalid | 2 file/parse error. WARN lines do not change the exit code.
+
+The scope check runs only the SQL filter_string. Aneta's --selection also applies the word
+lists named in .conf (PATH_INCLUDE_FILE, PATH_EXLUDE_FILE, PATH_EXLUDE_MANUAL_FILE), so the
+script warns when one of those lists is not empty.
 """
 import argparse
 import csv
@@ -21,6 +25,8 @@ except ImportError:
 
 KNOWN_BASES = ["arxiv", "science_direct", "spring_nature", "web_of_science", "ieee", "scopus", "acm"]
 SEARCHABLE_BASES = [base for base in KNOWN_BASES if base != "acm"]
+# Word lists that --selection applies besides filter_string (names as spelled in .conf).
+SELECTION_LISTS = ("PATH_INCLUDE_FILE", "PATH_EXLUDE_FILE", "PATH_EXLUDE_MANUAL_FILE")
 REPO_ROOT = Path(__file__).resolve().parents[4]
 # The parser and the SQL check use Aneta's own modules from src/.
 sys.path.insert(0, str(REPO_ROOT))
@@ -60,7 +66,25 @@ def _validate_scope(config: Path, bib: Path, audit: Path | None) -> bool:
     return bool(kept)
 
 
-def main(path: Path, bib: Path | None = None, audit: Path | None = None) -> int:
+def _selection_list_warnings(conf: Path) -> list[str]:
+    if not conf.is_file():
+        return []
+    from dotenv import dotenv_values
+
+    warnings = []
+    for key, value in dotenv_values(conf).items():
+        if key not in SELECTION_LISTS or not value:
+            continue
+        # Aneta resolves these paths from the folder where it runs (the folder of .conf).
+        listed = Path(value) if Path(value).is_absolute() else conf.parent / value
+        if listed.is_file() and listed.read_text(encoding="utf-8").strip():
+            warnings.append(f"{key} ({value}) is not empty: --selection also applies this word "
+                            "list, and this check does not.")
+    return warnings
+
+
+def main(path: Path, bib: Path | None = None, audit: Path | None = None,
+         conf: Path = Path(".conf")) -> int:
     try:
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
@@ -85,6 +109,7 @@ def main(path: Path, bib: Path | None = None, audit: Path | None = None) -> int:
                       f"{', '.join(SEARCHABLE_BASES)} or corpus_parsifal to true).")
     if data.get("acm") is True:
         warnings.append("acm is enabled but not API-supported (search will skip it).")
+    warnings += _selection_list_warnings(conf)
 
     for warning in warnings:
         print(f"WARN: {warning}")
@@ -130,7 +155,9 @@ if __name__ == "__main__":
     parser.add_argument("config", type=Path)
     parser.add_argument("--bib", type=Path, help="standardized Aneta BibTeX to use for the SQL check")
     parser.add_argument("--audit", type=Path, help="CSV of retained and removed records")
+    parser.add_argument("--conf", type=Path, default=Path(".conf"),
+                        help="Aneta .conf with the --selection word lists (default: ./.conf)")
     args = parser.parse_args()
     if args.audit and not args.bib:
         parser.error("--audit requires --bib")
-    sys.exit(main(args.config.resolve(), args.bib, args.audit))
+    sys.exit(main(args.config.resolve(), args.bib, args.audit, args.conf.resolve()))

@@ -9,10 +9,17 @@ Per client it prints: name, provider, model (never the key value). Critically, i
 CONFIGURED client ids (LLM_CLIENTS_<GROUP>) against the RESOLVED configs: the Aneta loader
 silently DROPS a client whose *_API_KEY_ENV is unset or whose model is missing, which would
 shrink the voting panel without warning — so any dropped id is reported as MISSING + FAIL.
+
+It also warns when the group's vote folder (.data/OUTPUTS/raw_responses or
+raw_responses_fulltext) holds votes from LLMs outside the panel: the consolidation counts
+every folder there, so the old votes would mix with the new panel's votes.
 """
 import os
 import shutil
 import sys
+
+# Vote folder of each screening group; the consolidation reads every subfolder.
+RAW_SUBDIRS = {"ABSTRACT": "raw_responses", "FULL_TEXT": "raw_responses_fulltext"}
 
 sys.path.insert(0, os.getcwd())
 
@@ -30,6 +37,16 @@ except Exception as e:  # noqa: BLE001
 def _configured_ids(group: str):
     raw = os.getenv(f"LLM_CLIENTS_{group}") or os.getenv("LLM_CLIENTS", "")
     return [x.strip() for x in raw.split(",") if x.strip()]
+
+
+def foreign_vote_folders(raw_dir: str, panel_names) -> list[str]:
+    """Return the vote folders in raw_dir whose LLM name is not in the panel."""
+    if not os.path.isdir(raw_dir):
+        return []
+    names = set(panel_names)
+    return sorted(entry.name for entry in os.scandir(raw_dir)
+                  if entry.is_dir() and entry.name not in names
+                  and any(files for _root, _dirs, files in os.walk(entry.path)))
 
 
 def main(groups) -> int:
@@ -72,6 +89,13 @@ def main(groups) -> int:
             bad += 1
         if len(cfgs) < 2:
             print(f"  (warn) only {len(cfgs)} client resolved — majority voting needs >=2 providers.")
+        if group in RAW_SUBDIRS:
+            raw_dir = os.path.join(os.getenv("PATH_DATA", ".data"), "OUTPUTS", RAW_SUBDIRS[group])
+            foreign = foreign_vote_folders(raw_dir, [c.name for c in cfgs])
+            if foreign:
+                print(f"  (warn) {raw_dir} holds votes from LLMs outside this panel: "
+                      f"{', '.join(foreign)}. The consolidation counts every folder there; "
+                      "archive these folders before consolidating, or keep them on purpose.")
         if pi_cfgs and shutil.which(os.getenv("PI_BIN", "pi")) is None:
             print("  FAIL: binário 'pi' não encontrado no PATH — clients pi-fast não conseguem rodar "
                   "(instale o pi ou ajuste PI_BIN).")

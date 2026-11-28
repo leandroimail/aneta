@@ -85,6 +85,17 @@ def test_scope_that_retains_nothing_fails(tmp_path, bib):
     assert "retained no records" in result.stderr
 
 
+@pytest.mark.parametrize("content, warned", [("survey\n", True), ("\n  \n", False)])
+def test_selection_word_lists_are_reported(tmp_path, content, warned):
+    (tmp_path / "exclude.txt").write_text(content, encoding="utf-8")
+    (tmp_path / ".conf").write_text('PATH_EXLUDE_FILE="exclude.txt"\nPATH_INCLUDE_FILE=""\n', encoding="utf-8")
+
+    result = _run(tmp_path, _config(tmp_path))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ("WARN: PATH_EXLUDE_FILE (exclude.txt) is not empty" in result.stdout) is warned
+
+
 def test_audit_requires_bib(tmp_path):
     result = _run(tmp_path, _config(tmp_path), "--audit", tmp_path / "scope.csv")
     assert result.returncode == 2
