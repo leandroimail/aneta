@@ -6,6 +6,7 @@ import requests
 import pandas as pd
 from difflib import SequenceMatcher as seq_math
 from dotenv import load_dotenv
+from src.BibliographicIdentity import apply_verified_doi, resolve_candidates, scopus_proposal
 from src.BibTex import read_bibtex, write_bibtex
 from src.Database import create_lancedb_instance, save_bibliographic_database, fetch_bibliographic_database
 
@@ -121,7 +122,7 @@ def get_doi_by_title_from_scopus(dict_val) -> str:
         "query": f"TITLE({title})"
     }
     try:
-        response = requests.get(url, headers=headers, params=params)
+        response = requests.get(url, headers=headers, params=params, timeout=15)
         if response.status_code == 404:
             return ""
         response.raise_for_status()
@@ -129,18 +130,7 @@ def get_doi_by_title_from_scopus(dict_val) -> str:
         entries = data.get("search-results", {}).get("entry", [])
         if not entries:
             return ""
-        # Verifica a similaridade de título antes de aceitar: o TITLE() do Scopus
-        # pode devolver artigos diferentes. Escolhe o de maior similaridade e só
-        # aceita acima do limiar (evita DOI de outro paper).
-        best = max(entries, key=lambda e: _title_similarity(dict_val.get('title', ''),
-                                                            e.get('dc:title', '')))
-        if _title_similarity(dict_val.get('title', ''), best.get('dc:title', '')) < TITLE_SIM_THRESHOLD:
-            return ""
-        doi = best.get("prism:doi", "")
-        if doi:
-            doi = doi.replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
-            doi = doi.replace("https://doi.org", "").replace("http://doi.org", "").strip()
-        return doi
+        return scopus_proposal(dict_val, entries)
     except Exception as e:
         print(f"Erro ao buscar DOI pelo título no Scopus: {e}")
         return ""
@@ -155,7 +145,7 @@ def get_doi_by_title_from_openalex(dict_val):
     }
     headers = HEADERS.copy()
     try:
-        response = requests.get(url, params=params, headers=headers)
+        response = requests.get(url, params=params, headers=headers, timeout=15)
         if response.status_code == 404:
             return None
         if response.status_code == 200:
@@ -191,7 +181,7 @@ def get_doi_by_title_from_unpaywall(dict_val, email):
     }
     headers = HEADERS.copy()
     try:
-        response = requests.get(url, params=params, headers=headers)
+        response = requests.get(url, params=params, headers=headers, timeout=15)
         if response.status_code == 404:
             return None
         if response.status_code == 200:
@@ -217,37 +207,7 @@ def get_doi_by_title_from_unpaywall(dict_val, email):
 
 
 def get_doi_by_title_from_crossref(dict_val):
-    url = "https://api.crossref.org/works"
-    params = {
-        "query.bibliographic": f'"{dict_val['title'].strip().strip('"').strip("'").strip(".")}"',
-        "rows": 10,  # Tenta trazer mais opções
-    }
-    headers = HEADERS.copy()
-    try:
-        response = requests.get(url, params=params, headers=headers)
-        if response.status_code == 404:
-            return None
-        if response.status_code == 200:
-            items = response.json().get("message", {}).get("items", [])
-            if items:
-                candidate = filter_candidates(
-                    items,
-                    dict_val,
-                    get_year_fn=lambda item: item.get("issued", {}).get("date-parts", [[None]])[0][0],
-                    get_authors_fn=lambda item: " and ".join(
-                        [f"{a.get('family','')}, {a.get('given','')}" for a in item.get("author", [])]
-                    ) if item.get("author") else "",
-                    get_title_fn=lambda item: (item.get("title") or [""])[0]
-                )
-                doi = candidate.get("DOI") if candidate else None
-                if doi:
-                    doi = doi.replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
-                    doi = doi.replace("https://doi.org", "").replace("http://doi.org", "").strip()
-                return doi
-        return None
-    except Exception as e:
-        print(f"Erro: {e}")
-        return None
+    return resolve_candidates(dict_val, ())
 
 
 def get_doi_by_title_from_datacite(dict_val) -> str:
@@ -262,7 +222,7 @@ def get_doi_by_title_from_datacite(dict_val) -> str:
     }
     headers = HEADERS.copy()
     try:
-        response = requests.get(url, params=params, headers=headers)
+        response = requests.get(url, params=params, headers=headers, timeout=15)
         if response.status_code == 404:
             return ""
         response.raise_for_status()
@@ -346,29 +306,15 @@ def enrich_bibtex_dois(email="leandroimail@gmail.com"):
                             "authors": entry.get("authors", entry.get("author", "")),
                             "year": entry.get("year", "")
                         }
-                        new_doi = get_doi_by_title_from_unpaywall(search_data, email)
+                        proposals = [
+                            ("Unpaywall", get_doi_by_title_from_unpaywall(search_data, email)),
+                            ("OpenAlex", get_doi_by_title_from_openalex(search_data)),
+                            ("DataCite", get_doi_by_title_from_datacite(search_data)),
+                            ("Scopus", get_doi_by_title_from_scopus(search_data)),
+                        ]
+                        new_doi = resolve_candidates(entry, proposals)
                         if new_doi:
-                            print(f"Registro '{title}': DOI enriquecido via Unpaywall -> {new_doi}\n")
-                        else:
-                            new_doi = get_doi_by_title_from_crossref(search_data)
-                            if new_doi:
-                                print(f"Registro '{title}': DOI enriquecido via Crossref -> {new_doi}\n")
-                            else:
-                                new_doi = get_doi_by_title_from_openalex(search_data)
-                                if new_doi:
-                                    print(f"Registro '{title}': DOI enriquecido via OpenAlex -> {new_doi}\n")
-                                else:
-                                    new_doi = get_doi_by_title_from_datacite(search_data)
-                                    if new_doi:
-                                        print(f"Registro '{title}': DOI enriquecido via DataCite -> {new_doi}\n")   
-                                    else:
-                                        new_doi = get_doi_by_title_from_scopus(search_data)
-                                        if new_doi:
-                                            print(f"Registro '{title}': DOI enriquecido via Scopus -> {new_doi}\n")
-                                        else:
-                                            print(f"Registro '{title}': Não foi possível enriquecer o DOI. \n")
-                        if new_doi:
-                            entry["doi"] = new_doi
+                            apply_verified_doi(entry, new_doi)
                             updated_file = True
                 if updated_file:
                     write_bibtex(bib_file, entries)

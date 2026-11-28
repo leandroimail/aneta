@@ -1,5 +1,6 @@
 """Sinais de completude que podem ser conferidos no próprio PDF."""
 
+import os
 import re
 
 
@@ -78,3 +79,66 @@ def elsevier_declared_page_count(first_page_text: str) -> int | None:
             if 0 <= last - first < 500:
                 return last - first + 1
     return None
+
+
+def validate_pdf_file(file_path: str, expected_size: int | None = None, min_size_bytes: int = 1024) -> tuple[bool, str]:
+    """Validate if a PDF file has the expected structure and size."""
+    if not os.path.exists(file_path):
+        return False, "Arquivo PDF não encontrado após download."
+
+    file_size = os.path.getsize(file_path)
+    if expected_size is not None and file_size != expected_size:
+        return False, (
+            f"Tamanho inconsistente: esperado {expected_size} bytes, obtido {file_size} bytes"
+        )
+
+    if file_size < min_size_bytes:
+        return False, f"Arquivo muito pequeno para ser um PDF válido ({file_size} bytes)."
+
+    try:
+        with open(file_path, "rb") as pdf_file:
+            header = pdf_file.read(5)
+            if header != b"%PDF-":
+                return False, "Assinatura PDF inválida."
+
+            try:
+                pdf_file.seek(-1024, os.SEEK_END)
+            except OSError:
+                pdf_file.seek(0, os.SEEK_END)
+                pdf_file.seek(0)
+            tail = pdf_file.read()
+            if b"%%EOF" not in tail:
+                return False, "Marcador %%EOF não encontrado no final do PDF."
+    except OSError as exc:
+        return False, f"Erro ao validar PDF: {exc}"
+
+    try:
+        import pymupdf
+
+        with pymupdf.open(file_path, filetype="pdf") as document:
+            if document.needs_pass or not document.page_count or document.is_repaired:
+                return False, "PDF protegido, sem páginas ou com estrutura corrompida."
+            first_page = document.load_page(0)
+            document.load_page(document.page_count - 1)
+            prefix_pages = 0
+            first_text = first_page.get_text()
+            if is_supplement_file(first_text):
+                return False, "O PDF contém material suplementar da publicação."
+            if is_replacement_notice(first_text, document.page_count):
+                return False, "O PDF contém um aviso editorial de retirada no lugar do artigo."
+            if is_elsevier_first_page_preview(first_text, document.page_count):
+                return False, "O PDF contém só a primeira página da publicação da Elsevier."
+            expected_pages = elsevier_declared_page_count(first_text)
+            if expected_pages is None and document.page_count > 1:
+                second_text = document.load_page(1).get_text()
+                if is_replacement_notice(f"{first_text}\n{second_text}", document.page_count):
+                    return False, "O PDF contém um aviso editorial de retirada no lugar do artigo."
+                expected_pages = elsevier_declared_page_count(second_text)
+                prefix_pages = int(expected_pages is not None)
+            article_pages = document.page_count - prefix_pages
+            if expected_pages is not None and article_pages < expected_pages:
+                return False, f"PDF parcial: {article_pages} de {expected_pages} páginas declaradas."
+    except (OSError, RuntimeError, ValueError) as exc:
+        return False, f"Não foi possível abrir o PDF: {exc}"
+
+    return True, f"PDF válido ({file_size} bytes)."

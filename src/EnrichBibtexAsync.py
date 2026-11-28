@@ -7,6 +7,7 @@ import aiohttp
 import pandas as pd
 from difflib import SequenceMatcher as seq_math
 from dotenv import load_dotenv
+from src.BibliographicIdentity import apply_verified_doi, resolve_candidates, scopus_proposal
 from src.BibTex import read_bibtex, write_bibtex
 from src.Database import create_lancedb_instance, save_bibliographic_database, fetch_bibliographic_database
 from typing import List, Dict, Any, Optional, Tuple
@@ -130,7 +131,7 @@ async def get_doi_by_title_from_scopus(session, dict_val) -> str:
     
     try:
         async with REQUEST_SEMAPHORE:
-            async with session.get(url, headers=headers, params=params) as response:
+            async with session.get(url, headers=headers, params=params, timeout=15) as response:
                 if response.status == 404:
                     return ""
                 response.raise_for_status()
@@ -138,18 +139,7 @@ async def get_doi_by_title_from_scopus(session, dict_val) -> str:
                 entries = data.get("search-results", {}).get("entry", [])
                 if not entries:
                     return ""
-                # Verifica a similaridade de título antes de aceitar: o TITLE() do
-                # Scopus pode devolver artigos diferentes. Escolhe o de maior
-                # similaridade e só aceita acima do limiar (evita DOI de outro paper).
-                best = max(entries, key=lambda e: _title_similarity(dict_val.get('title', ''),
-                                                                    e.get('dc:title', '')))
-                if _title_similarity(dict_val.get('title', ''), best.get('dc:title', '')) < TITLE_SIM_THRESHOLD:
-                    return ""
-                doi = best.get("prism:doi", "")
-                if doi:
-                    doi = doi.replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
-                    doi = doi.replace("https://doi.org", "").replace("http://doi.org", "").strip()
-                return doi
+                return scopus_proposal(dict_val, entries)
     except Exception as e:
         print(f"Erro ao buscar DOI pelo título no Scopus: {e}")
         return ""
@@ -168,7 +158,7 @@ async def get_doi_by_title_from_openalex(session, dict_val):
     
     try:
         async with REQUEST_SEMAPHORE:
-            async with session.get(url, params=params, headers=headers) as response:
+            async with session.get(url, params=params, headers=headers, timeout=15) as response:
                 if response.status == 404:
                     return None
                 if response.status == 200:
@@ -209,7 +199,7 @@ async def get_doi_by_title_from_unpaywall(session, dict_val, email):
     
     try:
         async with REQUEST_SEMAPHORE:
-            async with session.get(url, params=params, headers=headers) as response:
+            async with session.get(url, params=params, headers=headers, timeout=15) as response:
                 if response.status == 404:
                     return None
                 if response.status == 200:
@@ -237,42 +227,7 @@ async def get_doi_by_title_from_unpaywall(session, dict_val, email):
 
 
 async def get_doi_by_title_from_crossref(session, dict_val):
-    global REQUEST_SEMAPHORE
-    
-    url = "https://api.crossref.org/works"
-    params = {
-        "query.bibliographic": f'"{dict_val["title"].strip().strip('"').strip("\'").strip(".")}"',
-        "rows": 10,  # Tenta trazer mais opções
-    }
-    headers = HEADERS.copy()
-    
-    try:
-        async with REQUEST_SEMAPHORE:
-            async with session.get(url, params=params, headers=headers) as response:
-                if response.status == 404:
-                    return None
-                if response.status == 200:
-                    data = await response.json()
-                    items = data.get("message", {}).get("items", [])
-                    if items:
-                        candidate = filter_candidates(
-                            items,
-                            dict_val,
-                            get_year_fn=lambda item: item.get("issued", {}).get("date-parts", [[None]])[0][0],
-                            get_authors_fn=lambda item: " and ".join(
-                                [f"{a.get('family','')}, {a.get('given','')}" for a in item.get("author", [])]
-                            ) if item.get("author") else "",
-                            get_title_fn=lambda item: (item.get("title") or [""])[0]
-                        )
-                        doi = candidate.get("DOI") if candidate else None
-                        if doi:
-                            doi = doi.replace("https://doi.org/", "").replace("http://doi.org/", "").strip()
-                            doi = doi.replace("https://doi.org", "").replace("http://doi.org", "").strip()
-                        return doi
-        return None
-    except Exception as e:
-        print(f"Erro: {e}")
-        return None
+    return await asyncio.to_thread(resolve_candidates, dict_val, ())
 
 
 async def get_doi_by_title_from_datacite(session, dict_val) -> str:
@@ -291,7 +246,7 @@ async def get_doi_by_title_from_datacite(session, dict_val) -> str:
     
     try:
         async with REQUEST_SEMAPHORE:
-            async with session.get(url, params=params, headers=headers) as response:
+            async with session.get(url, params=params, headers=headers, timeout=15) as response:
                 if response.status == 404:
                     return ""
                 response.raise_for_status()
@@ -352,6 +307,9 @@ async def save_db_data(type_source, doi, data):
 
 async def enrich_doi_for_entry(session, entry, email):
     """Processa um único registro para enriquecimento de DOI"""
+    global REQUEST_SEMAPHORE
+    if REQUEST_SEMAPHORE is None:
+        REQUEST_SEMAPHORE = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
     title = entry.get("title", "Título não disponível")
     doi = entry.get("doi", "").strip()
     
@@ -364,31 +322,17 @@ async def enrich_doi_for_entry(session, entry, email):
             "year": entry.get("year", "")
         }
         
-        # Tentar buscar em todas as fontes de forma paralela
-        tasks = [
+        results = await asyncio.gather(
             get_doi_by_title_from_unpaywall(session, search_data, email),
-            get_doi_by_title_from_crossref(session, search_data),
             get_doi_by_title_from_openalex(session, search_data),
             get_doi_by_title_from_datacite(session, search_data),
-            get_doi_by_title_from_scopus(session, search_data)
-        ]
-        
-        # Executa todas as tarefas em paralelo e pega o primeiro resultado válido
-        results = await asyncio.gather(*tasks)
-        sources = ["Unpaywall", "Crossref", "OpenAlex", "DataCite", "Scopus"]
-        
-        new_doi = None
-        source_name = None
-        
-        for i, result in enumerate(results):
-            if result:
-                new_doi = result
-                source_name = sources[i]
-                break
-                
+            get_doi_by_title_from_scopus(session, search_data),
+        )
+        proposals = list(zip(("Unpaywall", "OpenAlex", "DataCite", "Scopus"), results))
+        async with REQUEST_SEMAPHORE:
+            new_doi = await asyncio.to_thread(resolve_candidates, entry, proposals)
         if new_doi:
-            print(f"Registro '{title}': DOI enriquecido via {source_name} -> {new_doi}\n")
-            entry["doi"] = new_doi
+            apply_verified_doi(entry, new_doi)
             return True
         else:
             print(f"Registro '{title}': Não foi possível enriquecer o DOI. \n")

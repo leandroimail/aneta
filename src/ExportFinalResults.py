@@ -10,14 +10,14 @@ Uma falha de leitura ou cópia preserva a entrega anterior.
 """
 from src.CachePaths import doi_filename as _sanitize
 import os
-import re
 import json
 import hashlib
 from contextlib import contextmanager
 from pathlib import Path
 import tempfile
 from src.PdfCache import clone_or_copy
-from src.CachePaths import cache_root
+from src.CachePaths import cache_root, paper_key
+from src.BibTex import read_bibtex
 from datetime import datetime
 from typing import List, Optional
 
@@ -87,17 +87,17 @@ def _selected_dois(final_json: str, final_bib: str) -> List[str]:
             if isinstance(data, list):
                 for r in data:
                     if isinstance(r, dict):
-                        d = (r.get("doi") or r.get("DOI") or "").strip()
+                        d = paper_key(r)
+                        if r.get("_source_bibtex_id") and not r.get("doi"):
+                            # The verified vote carries the exact key submitted to the model.
+                            d = r.get("id") or d
                         if d:
                             dois.append(d)
         except Exception:
             pass
     if not dois and os.path.exists(final_bib):
         try:
-            with open(final_bib, encoding="utf-8", errors="ignore") as f:
-                txt = f.read()
-            dois = [m.group(1).strip()
-                    for m in re.finditer(r'(?i)doi\s*=\s*[{"]([^}"]+)[}"]', txt)]
+            dois = [key for entry in read_bibtex(final_bib) if (key := paper_key(entry))]
         except Exception:
             pass
     # de-dup preservando ordem

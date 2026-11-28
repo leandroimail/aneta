@@ -494,7 +494,7 @@ def read_article_info(json_path: str) -> Dict[str, Dict[str, str]]:
                 'title': article.get('title', ''),
                 'abstract': article.get('abstract', ''),
                 'keywords': article.get('keywords', ''),
-                'doi': article.get('doi', '') or str(article_id)
+                'doi': article.get('doi', '') if article.get('bibtex_id') else (article.get('doi') or str(article_id))
             }
             # Campos do full-text que ligam a resposta à entrada BibTeX e ao texto enviado.
             for key in ('position', 'bibtex_id', 'text_sha256'):
@@ -551,7 +551,7 @@ def flatten_json_response(response: Dict[str, Any], articles: Dict[str, Dict[str
             flat_response['article_title'] = found_info.get('title', '')
             flat_response['article_abstract'] = found_info.get('abstract', '')
             flat_response['article_keywords'] = found_info.get('keywords', '')
-            flat_response['doi'] = found_info.get('doi', '') or raw_id
+            flat_response['doi'] = found_info.get('doi', raw_id)
             if _response_position(response) == found_info.get('position'):
                 # A posição do arquivo response_N e o DOI da resposta apontam para o mesmo
                 # artigo. Só então a chave BibTeX é considerada verificada.

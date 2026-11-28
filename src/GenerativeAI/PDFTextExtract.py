@@ -136,6 +136,19 @@ def extract_text(doi: str, pdf_dir: Optional[str] = None, markdown_dir: Optional
     return text
 
 
+def extract_verified_pdf(key, entry):
+    """Use the verified PDF itself for DOI-less records, including on resume."""
+    from src.Proceedings import verified_pdf
+
+    pdf_dir, _ = _default_dirs()
+    path = os.path.join(pdf_dir, sanitize_doi(key) + ".pdf")
+    def read():
+        if verified_pdf(path, entry):
+            text = _extract_pymupdf(path)
+            return _strip_back_matter(text) if text else None
+    return _run_with_timeout(read, timeout=40) if os.path.isfile(path) else None
+
+
 def has_text(doi: str, pdf_dir: Optional[str] = None, markdown_dir: Optional[str] = None) -> bool:
     """True se existe markdown OU PDF para o DOI (texto disponível para triagem)."""
     d_pdf, d_md = _default_dirs()

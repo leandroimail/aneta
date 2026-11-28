@@ -1,4 +1,5 @@
-from src.CachePaths import doi_filename as sanitize_filename
+from src.CachePaths import doi_filename as sanitize_filename, paper_key
+from src.Proceedings import locations, matches_pdf, verified_pdf
 import os
 import sys
 import urllib
@@ -9,12 +10,10 @@ import time
 import random
 import yaml
 import re
-from typing import Optional, Tuple, Dict, List, Set
+from typing import Optional, Dict, List, Set
 from dotenv import load_dotenv
 from src.PdfCache import PdfCache
-from src.PDFValidation import (
-    elsevier_declared_page_count, is_elsevier_first_page_preview, is_replacement_notice, is_supplement_file,
-)
+from src.PDFValidation import validate_pdf_file
 from src.Database import create_lancedb_instance, save_bibliographic_database, fetch_bibliographic_database
 
 
@@ -238,69 +237,6 @@ def extract_pdf_from_html(base_url: str, html_content: str) -> Optional[str]:
             return url
 
     return None
-
-def validate_pdf_file(file_path: str, expected_size: Optional[int] = None, min_size_bytes: int = 1024) -> Tuple[bool, str]:
-    """Validate if a PDF file has the expected structure and size."""
-    if not os.path.exists(file_path):
-        return False, "Arquivo PDF não encontrado após download."
-
-    file_size = os.path.getsize(file_path)
-    if expected_size is not None and file_size != expected_size:
-        return False, (
-            f"Tamanho inconsistente: esperado {expected_size} bytes, obtido {file_size} bytes"
-        )
-
-    if file_size < min_size_bytes:
-        return False, f"Arquivo muito pequeno para ser um PDF válido ({file_size} bytes)."
-
-    try:
-        with open(file_path, "rb") as pdf_file:
-            header = pdf_file.read(5)
-            if header != b"%PDF-":
-                return False, "Assinatura PDF inválida."
-
-            try:
-                pdf_file.seek(-1024, os.SEEK_END)
-            except OSError:
-                pdf_file.seek(0, os.SEEK_END)
-                pdf_file.seek(0)
-            tail = pdf_file.read()
-            if b"%%EOF" not in tail:
-                return False, "Marcador %%EOF não encontrado no final do PDF."
-    except OSError as exc:
-        return False, f"Erro ao validar PDF: {exc}"
-
-    try:
-        import pymupdf
-
-        with pymupdf.open(file_path, filetype="pdf") as document:
-            if document.needs_pass or not document.page_count or document.is_repaired:
-                return False, "PDF protegido, sem páginas ou com estrutura corrompida."
-            first_page = document.load_page(0)
-            document.load_page(document.page_count - 1)
-            prefix_pages = 0
-            first_text = first_page.get_text()
-            if is_supplement_file(first_text):
-                return False, "O PDF contém material suplementar da publicação."
-            if is_replacement_notice(first_text, document.page_count):
-                return False, "O PDF contém um aviso editorial de retirada no lugar do artigo."
-            if is_elsevier_first_page_preview(first_text, document.page_count):
-                return False, "O PDF contém só a primeira página da publicação da Elsevier."
-            expected_pages = elsevier_declared_page_count(first_text)
-            if expected_pages is None and document.page_count > 1:
-                second_text = document.load_page(1).get_text()
-                if is_replacement_notice(f"{first_text}\n{second_text}", document.page_count):
-                    return False, "O PDF contém um aviso editorial de retirada no lugar do artigo."
-                expected_pages = elsevier_declared_page_count(second_text)
-                prefix_pages = int(expected_pages is not None)
-            article_pages = document.page_count - prefix_pages
-            if expected_pages is not None and article_pages < expected_pages:
-                return False, f"PDF parcial: {article_pages} de {expected_pages} páginas declaradas."
-    except (OSError, RuntimeError, ValueError) as exc:
-        return False, f"Não foi possível abrir o PDF: {exc}"
-
-    return True, f"PDF válido ({file_size} bytes)."
-
 
 def _reuse_valid_pdf(pdf_path, skip_validation):
     if not os.path.isfile(pdf_path):
@@ -652,15 +588,16 @@ def load_config():
 # Processamento dos arquivos de entrada
 # =====================================================================
 
-def process_bibtex(bibtex_path):
+def process_bibtex(bibtex_path, *, include_without_doi=False):
     """
     Lê o arquivo BibTeX e separa as entradas em:
       - arxiv_entries: aquelas cuja URL contém "arxiv"
       - doi_entries: aquelas que possuem campo DOI (e não são arxiv)
-    Retorna duas listas de dicionários.
+    Com include_without_doi, inclui uma terceira lista para a busca pelo título.
     """
     arxiv_entries = []
     doi_entries = []
+    without_doi = []
     try:
         with open(bibtex_path, encoding="utf-8") as bibtex_file:
             bib_database = bibtexparser.load(bibtex_file)
@@ -671,10 +608,37 @@ def process_bibtex(bibtex_path):
                     arxiv_entries.append(entry)
                 elif doi != "":
                     doi_entries.append(entry)
+                else:
+                    without_doi.append(entry)
         print("\nBibTeX processado com sucesso.\n")
     except Exception as e:
         print(f"Erro ao processar o arquivo BibTeX: {e}")
+    if include_without_doi:
+        return arxiv_entries, doi_entries, without_doi
     return arxiv_entries, doi_entries
+
+
+def download_by_title(entry, pdf_dir, logs):
+    key = paper_key(entry)
+    if key and entry.get("title"):
+        destination = os.path.join(pdf_dir, sanitize_filename(key) + ".pdf")
+        if verified_pdf(destination, entry):
+            logs["downloaded"].append(f"{entry['ID']} -> PDF conferido: {key}")
+            return True
+        seen = set()
+        with tempfile.TemporaryDirectory(dir=pdf_dir) as directory:
+            staged = os.path.join(directory, "candidate.pdf")
+            for url in locations(entry):
+                if not isinstance(url, str) or not url.startswith(("https://", "http://")) or url in seen:
+                    continue
+                seen.add(url)
+                if download_file(url, staged) and matches_pdf(staged, entry):
+                    os.replace(staged, destination)
+                    logs["downloaded"].append(f"{entry['ID']} -> {key} -> {url}")
+                    return True
+    logs["failed"].append(f"{entry.get('ID')} -> sem DOI, texto completo não confirmado pelo título/autoria")
+    return False
+
 
 def read_doi_file(doi_file_path):
     """
@@ -737,7 +701,7 @@ def download_arxiv_entry(entry, pdf_dir, logs, skip_validation=False):
         print("Entrada arXiv sem URL.")
         return False
 
-    doi = entry.get("doi", entry.get("ID", "arxiv_unknown"))
+    doi = (entry.get("doi") or entry.get("ID", "arxiv_unknown")).strip()
     filename = sanitize_filename(doi) + ".pdf"
     pdf_path = os.path.join(pdf_dir, filename)
 
@@ -1895,20 +1859,25 @@ def download_assisted(bibtex_path=None, pdf_dir=None, skip_validation=False):
 
     _cache_pdfs(database.entries, pdf_dir)
     missing = []
+    without_doi = []
     for entry in database.entries:
         doi = (entry.get("doi") or "").strip()
         if not doi:
+            if "arxiv" not in (entry.get("url") or "").lower():
+                path = os.path.join(pdf_dir, sanitize_filename(paper_key(entry)) + ".pdf")
+                if not verified_pdf(path, entry):
+                    without_doi.append(entry)
             continue
         if not _reuse_valid_pdf(os.path.join(pdf_dir, sanitize_filename(doi) + ".pdf"), skip_validation):
             missing.append(entry)
 
-    if not missing:
+    if not missing and not without_doi:
         _cache_pdfs(database.entries, pdf_dir, store=True)
-        print("✓ Todos os artigos com DOI já estão baixados. Nada a fazer no modo assistido.")
+        print("✓ Todos os artigos verificados já estão baixados. Nada a fazer no modo assistido.")
         return True
 
     print("\n" + "=" * 64)
-    print(f"DOWNLOAD ASSISTIDO  —  {len(missing)} artigos ainda NÃO baixados")
+    print(f"DOWNLOAD ASSISTIDO  —  {len(missing)} com DOI e {len(without_doi)} sem DOI pendentes")
     print("=" * 64)
     print("Vai abrir um navegador VISÍVEL. Em sites com Cloudflare, resolva o desafio")
     print("('I'm human') na janela e tecle ENTER no terminal — apenas 1x por site.")
@@ -1926,10 +1895,15 @@ def download_assisted(bibtex_path=None, pdf_dir=None, skip_validation=False):
     logs = {"downloaded": [], "failed": [], "markdown_saved": []}
     # Usa o Chrome real via CDP (passa o Cloudflare sozinho) + HITL: quando o automático
     # falha, pausa e captura o download que você fizer manualmente na janela.
-    failed = batch_download_cdp(missing, pdf_dir, logs, skip_validation=skip_validation, assisted=True)
+    os.makedirs(pdf_dir, exist_ok=True)
+    failed = batch_download_cdp(missing, pdf_dir, logs, skip_validation=skip_validation, assisted=True) if missing else []
+    for entry in without_doi:
+        if not download_by_title(entry, pdf_dir, logs):
+            failed.append(entry)
+            print(logs["failed"][-1])
     print("\n" + "=" * 64)
     _cache_pdfs(database.entries, pdf_dir, store=True)
-    print(f"✓ Modo assistido concluído: {len(missing) - len(failed)} baixados / {len(failed)} ainda faltando.")
+    print(f"✓ Modo assistido concluído: {len(missing) + len(without_doi) - len(failed)} baixados / {len(failed)} ainda faltando.")
     print("=" * 64 + "\n")
     return True
 
@@ -2243,7 +2217,7 @@ def download_all_papers(bibtex_path=None, pdf_dir=None, doi_file_path=None, skip
 
     print("\nInício do processamento...\n")
 
-    arxiv_entries, doi_bibtex_entries = process_bibtex(bibtex_path)
+    arxiv_entries, doi_bibtex_entries, without_doi = process_bibtex(bibtex_path, include_without_doi=True)
     if doi_file_path and doi_file_path.strip() != "":
         external_dois = read_doi_file(doi_file_path)
         doi_entries = merge_doi_lists(doi_bibtex_entries, external_dois)
@@ -2267,14 +2241,15 @@ def download_all_papers(bibtex_path=None, pdf_dir=None, doi_file_path=None, skip
     if max_workers > 1:
         # Modo concorrente: downloads são I/O-bound, então threads dão ganho ~linear.
         from concurrent.futures import ThreadPoolExecutor
-        total = len(arxiv_entries) + len(doi_entries)
+        total = len(arxiv_entries) + len(doi_entries) + len(without_doi)
         print(f"\nDownload CONCORRENTE: {max_workers} workers para {total} entradas "
-              f"({len(arxiv_entries)} arXiv + {len(doi_entries)} DOI)...\n")
+              f"({len(arxiv_entries)} arXiv + {len(doi_entries)} DOI + {len(without_doi)} sem DOI)...\n")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = [executor.submit(download_arxiv_entry, entry, pdf_dir, logs, skip_validation)
                        for entry in arxiv_entries]
             futures += [executor.submit(download_doi_entry, entry, pdf_dir, logs, failed_entries, skip_validation)
                         for entry in doi_entries]
+            futures += [executor.submit(download_by_title, entry, pdf_dir, logs) for entry in without_doi]
             for future in futures:
                 try:
                     future.result()
@@ -2294,6 +2269,9 @@ def download_all_papers(bibtex_path=None, pdf_dir=None, doi_file_path=None, skip
             print("--------------------------------------------------")
             download_doi_entry(entry, pdf_dir, logs, failed_entries, skip_validation=skip_validation)
             print("--------------------------------------------------\n")
+
+        for entry in without_doi:
+            download_by_title(entry, pdf_dir, logs)
 
     # Fallback 1 (PREFERENCIAL): navegador. Prefere o Chrome REAL via CDP (headful) — passa
     # o Cloudflare sozinho e cobre IEEE/genéricos; se o Chrome não estiver instalado, cai no
@@ -2360,7 +2338,7 @@ def download_all_papers(bibtex_path=None, pdf_dir=None, doi_file_path=None, skip
             log_entry = f"ID: {entry_id} -> DOI: {doi} -> Título: {title} -> Falha em todas as estratégias"
             logs["failed"].append(log_entry)
         print("-" * 70)
-    else:
+    elif not logs["failed"]:
         print("\nTodos os artigos foram baixados com sucesso pelos métodos principais.\n")
 
     _cache_pdfs(cache_entries, pdf_dir, store=True)

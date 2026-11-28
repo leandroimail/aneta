@@ -29,7 +29,8 @@ load_dotenv(os.path.abspath("config/.env"))
 
 from src.BibTex import read_bibtex
 from src.GenerativeAI.LLMUtilExcel import clean_and_parse_json
-from src.GenerativeAI.PDFTextExtract import extract_text
+from src.CachePaths import paper_key
+from src.GenerativeAI.PDFTextExtract import extract_text, extract_verified_pdf
 from src.GenerativeAI.LLMSelectPapersByAbstractOneOnOneAsync import (
     setup_llms,
     process_article_async,
@@ -107,7 +108,7 @@ def _fill_prompt(template: str, crit: Dict[str, str], paper: Dict[str, str], ful
     p = p.replace("{{rejection_criteria}}", crit["rejection_criteria"])
     p = p.replace("{{accepted_criteria}}", crit["accepted_criteria"])
     p = p.replace("{{principal_research_question}}", crit["principal_research_question"])
-    p = p.replace("{{id}}", paper["doi"])
+    p = p.replace("{{id}}", paper.get("id") or paper["doi"])
     p = p.replace("{{title}}", paper.get("title", ""))
     p = p.replace("{{full_text}}", full_text)
     return p
@@ -136,7 +137,7 @@ def build_fulltext_prompts(input_bib: Optional[str] = None) -> Tuple[List[Dict[s
 
     Returns:
         (papers, pending) — papers: [{id,doi,title,abstract,keywords,prompt}] na ordem;
-        pending: [{id, reason}] dos sem DOI/sem texto (não excluídos automaticamente).
+        pending: [{id, reason}] dos sem texto confirmado (não excluídos automaticamente).
     """
     P = _paths()
     bib = input_bib or P["relevant_bib"]
@@ -149,23 +150,23 @@ def build_fulltext_prompts(input_bib: Optional[str] = None) -> Tuple[List[Dict[s
     # Extrai o texto em PARALELO (cada leitura já tem timeout interno; paralelizar faz os
     # timeouts de arquivos só-na-nuvem (OneDrive) se sobreporem em vez de somarem).
     from concurrent.futures import ThreadPoolExecutor
-    dois = [(e.get("doi") or "").strip() for e in entries]
-    uniq = list({d for d in dois if d})
-    texts: Dict[str, Optional[str]] = {}
-    if uniq:
-        with ThreadPoolExecutor(max_workers=8) as ex:
-            for d, t in zip(uniq, ex.map(extract_text, uniq)):
-                texts[d] = t
+    keys = [paper_key(entry) for entry in entries]
+    unique_entries = {key: entry for key, entry in zip(keys, entries) if key}
+    def read(key):
+        entry = unique_entries[key]
+        if not entry.get("doi") and key.startswith("bib-"):
+            return extract_verified_pdf(key, entry)
+        return extract_text(key)
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        texts = dict(zip(unique_entries, ex.map(read, unique_entries)))
 
     papers: List[Dict[str, Any]] = []
     pending: List[Dict[str, str]] = []
-    for i, (e, doi) in enumerate(zip(entries, dois)):
-        if not doi:
-            pending.append({"id": e.get("ID", "?"), "reason": "sem doi"})
-            continue
-        text = texts.get(doi)
+    for i, (e, key) in enumerate(zip(entries, keys)):
+        text = texts.get(key)
         if not text:
-            pending.append({"id": doi, "reason": "sem texto/pdf"})
+            pending.append({"id": e.get("doi") or e.get("ID", "?"), "reason": "sem texto/pdf confirmado"})
             continue
         submitted_text = _truncate(text, cap)
         paper = {
@@ -173,7 +174,7 @@ def build_fulltext_prompts(input_bib: Optional[str] = None) -> Tuple[List[Dict[s
             # pendentes varia (OneDrive não-determinístico) → response_N e o skip ficam estáveis.
             "idx": i,
             "bibtex_id": e.get("ID", ""),
-            "id": doi, "doi": doi,
+            "id": key, "doi": (e.get("doi") or "").strip(),
             "title": e.get("title", ""), "abstract": e.get("abstract", ""),
             "keywords": e.get("keywords", ""),
             "text_sha256": hashlib.sha256(submitted_text.encode("utf-8")).hexdigest(),
@@ -181,16 +182,16 @@ def build_fulltext_prompts(input_bib: Optional[str] = None) -> Tuple[List[Dict[s
         paper["prompt"] = _fill_prompt(template, crit, paper, submitted_text)
         papers.append(paper)
 
-    # Info por artigo (chave = DOI), na MESMA ordem dos prompts → consolidação.
+    # Info por artigo (DOI ou chave local), na MESMA ordem dos prompts → consolidação.
     os.makedirs(P["outputs"], exist_ok=True)
-    info = [{"id": p["doi"], "doi": p["doi"], "title": p["title"],
+    info = [{"id": p["id"], "doi": p["doi"], "title": p["title"],
              "abstract": p["abstract"], "keywords": p["keywords"],
              "position": p["idx"] + 1, "bibtex_id": p["bibtex_id"],
              "text_sha256": p["text_sha256"]} for p in papers]
     with open(P["article_info"], "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
 
-    print(f"Full-text: {len(papers)} papers com texto · {len(pending)} pendentes (sem PDF/DOI).")
+    print(f"Full-text: {len(papers)} papers com texto · {len(pending)} pendentes (sem texto confirmado).")
     return papers, pending
 
 
@@ -242,7 +243,7 @@ async def _process_papers_for_client(cfg, client, papers: List[Dict[str, Any]], 
 
     # sequence = idx ESTÁVEL (posição no bib completo). response_N alinhado entre LLMs.
     sequenced = [SequencedArticle(p["idx"], p["prompt"]) for p in papers]
-    doi_by_idx = {p["idx"]: _normalize_doi(p.get("doi", "")) for p in papers}
+    doi_by_idx = {p["idx"]: _normalize_doi(p.get("id") or p.get("doi", "")) for p in papers}
     text_hash_by_idx = {p["idx"]: p.get("text_sha256", "") for p in papers}
     text_hashes = _load_text_hashes(out_dir)
 

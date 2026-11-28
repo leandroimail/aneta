@@ -14,7 +14,8 @@ Saídas do relatório:
   - .data/OUTPUTS/pipeline_funnel.csv  (funil em tabela)
   - .data/OUTPUTS/pipeline_metrics.json (estado consolidado)
 """
-from src.CachePaths import doi_filename as _sanitize
+from src.CachePaths import doi_filename as _sanitize, paper_key
+from src.BibTex import read_bibtex
 import os
 import re
 import csv
@@ -86,13 +87,6 @@ def _count_bib(path: str) -> Optional[int]:
     if txt is None:
         return None
     return len(re.findall(r"(?m)^\s*@\w+\s*\{", txt))
-
-
-def _bib_dois(path: str) -> List[str]:
-    txt = _read(path)
-    if txt is None:
-        return []
-    return [m.group(1).strip() for m in re.finditer(r'(?i)doi\s*=\s*[{"]([^}"]+)[}"]', txt)]
 
 
 def _count_json_list(path: str) -> Optional[int]:
@@ -208,21 +202,32 @@ def _pull_filtro(P) -> Dict:
 
 
 def _pull_download(P) -> Dict:
-    dois = _bib_dois(P["relevant_bib"])
-    if not dois:
+    if not os.path.isfile(P["relevant_bib"]):
+        return {}
+    entries = read_bibtex(P["relevant_bib"])
+    if not entries:
         return {}
     pdfs_dir = P["pdfs"]
-    missing = [d for d in dois if not os.path.exists(os.path.join(pdfs_dir, _sanitize(d) + ".pdf"))]
-    have = len(dois) - len(missing)
+    def available(entry):
+        key = paper_key(entry)
+        path = os.path.join(pdfs_dir, _sanitize(key) + ".pdf")
+        if not entry.get("doi") and key.startswith("bib-"):
+            from src.Proceedings import verified_pdf
+            return verified_pdf(path, entry)
+        return os.path.isfile(path)
+    missing = [e for e in entries if not available(e)]
+    with_doi = sum(bool((e.get("doi") or "").strip()) for e in entries)
+    have = len(entries) - len(missing)
     m = {
-        "selecionados_com_doi": len(dois),
+        "selecionados_com_doi": with_doi,
+        "selecionados_sem_doi": len(entries) - with_doi,
         "com_pdf": have,
         "sem_pdf": len(missing),
+        "cobertura_pct": round(have / len(entries) * 100, 1),
     }
-    if dois:
-        m["cobertura_pct"] = round(have / len(dois) * 100, 1)
     if missing:
-        m["sem_pdf_por_publisher"] = dict(Counter(_publisher(d) for d in missing).most_common())
+        m["sem_pdf_por_publisher"] = dict(Counter(_publisher(e["doi"]) if e.get("doi") else "sem DOI"
+                                                 for e in missing).most_common())
     return m
 
 
