@@ -2,9 +2,8 @@
 name: slr-orchestrator
 description: >
   Master coordinator for running a systematic literature review with Aneta. Guides the
-  full pipeline step by step in INTERACTIVE mode (confirms with the human before every
-  command), detects the current phase for mid-entry/resume, dispatches the right phase
-  agent, and reports the funnel at each gate.
+  full Aneta pipeline, verifies the SQL keyword prefilter before screening, detects the
+  current phase for resume, and reports the funnel and checks for each phase.
   Trigger: /slr-orchestrator, "start systematic review", "run the SLR pipeline",
   "run Aneta", "continue the review", /status.
 compatibility: >
@@ -17,15 +16,18 @@ metadata:
 
 # SLR Orchestrator
 
-Coordinates the Aneta systematic-review pipeline end to end. It is a **facilitator**: it
-never decides the methodology and never runs a step without the human's go-ahead.
+Coordinates the Aneta systematic-review pipeline end to end. The user owns the methodology
+and may delegate operational decisions within the agreed protocol.
 
-## Operating mode: INTERACTIVE (always)
+## Operating mode and checkpoints
 
-There is **no auto mode**. Before each step the orchestrator:
+Use interactive checkpoints by default. When the user explicitly delegates execution,
+perform the same checks and document material decisions as the pipeline runs.
+
+For each step, the orchestrator:
 1. States what it is about to run and why.
 2. Shows the current funnel and status (via `slr-status`).
-3. Waits for the human's explicit confirmation.
+3. Follows the user's confirmation or delegation instructions.
 4. Runs the step via `aneta-runner` / `aneta.py`.
 5. Reports the result, logs, and the next proposed step.
 
@@ -35,7 +37,8 @@ The human can adjust, skip, redo a previous phase, or stop at any point.
 
 ```
 Phase 0    Setup            slr-setup              (authors configs + protocol.md)
-Phase 1    Search           slr-search             --search → --enrich_async → --selection
+Phase 1    Search           slr-search-strategy    --search → --enrich_async → --selection
+                                                   → verify SQL scope and retained records
 Phase 2    Abstract screen  slr-abstract-screening --abstract_classifier_llm_one_on_one_async
                                                    → --process_responses → --filter_relevant_papers
 Phase 2.5  Bibliometry      slr-bibliometry        (optional post-abstract: --bibliometry_async --stage post_abstract)
@@ -47,7 +50,9 @@ Phase 5    Bibliometry      slr-bibliometry        (parameterized final: --bibli
 Phase 6    Reporting        slr-reporting          --pipeline_report → --export_final
 ```
 
-Each phase confirms with the human before running and again before advancing.
+Use Aneta for every configured phase, with the review's frozen protocol and filter files.
+When the comparison protocol starts from historical search exports, document their origin.
+At resume, verify existing artifacts and hashes before accepting a phase as completed.
 
 ## Mid-entry / resume
 
@@ -67,7 +72,7 @@ the default offer.
 | After | The human reviews | Why it matters |
 |---|---|---|
 | Setup | protocol.md + configs | methodology is human-owned |
-| Search | N identified / enriched | scope sanity check |
+| Search and selection | Identified, enriched, retained and removed by the SQL keyword prefilter | Verify the SQL against the actual BibTeX with `slr-search-strategy` before abstract screening. Record reduction and known positives removed. |
 | Abstract screening | selected vs rejected (decision sheet) | gate before spending on downloads |
 | Bibliometry (Post-Abstract) | OpenAlex / Bibliometrix landscape | explore candidate literature before PDF acquisition |
 | Download | coverage; resolve Cloudflare (HITL) | some sites need a human |
@@ -77,6 +82,7 @@ the default offer.
 
 ## Principles
 
-- Human-in-the-loop at every step; never auto-advance without confirmation.
-- Methodology (configs) is authored and approved by the human, not the orchestrator.
+- Verify each phase and record its evidence before advancing. Continue under explicit delegation.
+- Record the keyword prefilter, its scope audit, and the two vote filters for each review.
+- Preserve the frozen configuration of a batch already in progress when requested.
 - Never expose secrets; never commit `.data/`, `config/.env`, or `review_planning/`.
