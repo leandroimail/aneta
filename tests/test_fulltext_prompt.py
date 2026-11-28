@@ -1,6 +1,7 @@
 """Testes da montagem de prompt e de prompts da triagem por full-text (offline)."""
 import os
 import json
+import hashlib
 
 import pytest
 
@@ -41,14 +42,14 @@ def test_build_fulltext_prompts(tmp_path, monkeypatch):
     doi_ok, doi_pend = "10.1/withtext", "10.2/notext"
     md_dir = tmp_path / "PDFs" / "markdowns"
     md_dir.mkdir(parents=True)
-    (md_dir / (sanitize_doi(doi_ok) + ".md")).write_text(
-        "Corpo completo do artigo com evidências.", encoding="utf-8")
+    article_text = "Corpo completo do artigo com evidências."
+    (md_dir / (sanitize_doi(doi_ok) + ".md")).write_text(article_text, encoding="utf-8")
 
     bib = tmp_path / "rel.bib"
     bib.write_text(
-        '@article{a1,\n title={Paper Com Texto},\n doi={%s},\n abstract={abs1},\n keywords={k1}\n}\n'
         '@article{a2,\n title={Paper Sem Texto},\n doi={%s},\n abstract={abs2}\n}\n'
-        % (doi_ok, doi_pend), encoding="utf-8")
+        '@article{a1,\n title={Paper Com Texto},\n doi={%s},\n abstract={abs1},\n keywords={k1}\n}\n'
+        % (doi_pend, doi_ok), encoding="utf-8")
 
     papers, pending = build_fulltext_prompts(str(bib))
     assert len(papers) == 1
@@ -61,3 +62,6 @@ def test_build_fulltext_prompts(tmp_path, monkeypatch):
     assert info_path.exists()
     info = json.loads(info_path.read_text(encoding="utf-8"))
     assert len(info) == 1 and info[0]["id"] == doi_ok and info[0]["doi"] == doi_ok
+    assert info[0]["position"] == 2
+    assert info[0]["bibtex_id"] == "a1"
+    assert info[0]["text_sha256"] == hashlib.sha256(article_text.encode()).hexdigest()

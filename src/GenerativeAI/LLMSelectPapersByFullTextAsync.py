@@ -18,6 +18,7 @@ import os
 import json
 import re
 import asyncio
+import hashlib
 from typing import List, Optional, Union, Tuple, Dict, Any
 
 import yaml
@@ -166,21 +167,26 @@ def build_fulltext_prompts(input_bib: Optional[str] = None) -> Tuple[List[Dict[s
         if not text:
             pending.append({"id": doi, "reason": "sem texto/pdf"})
             continue
+        submitted_text = _truncate(text, cap)
         paper = {
             # idx = posição NO BIB COMPLETO (estável): não muda quando o conjunto de
             # pendentes varia (OneDrive não-determinístico) → response_N e o skip ficam estáveis.
             "idx": i,
+            "bibtex_id": e.get("ID", ""),
             "id": doi, "doi": doi,
             "title": e.get("title", ""), "abstract": e.get("abstract", ""),
             "keywords": e.get("keywords", ""),
+            "text_sha256": hashlib.sha256(submitted_text.encode("utf-8")).hexdigest(),
         }
-        paper["prompt"] = _fill_prompt(template, crit, paper, _truncate(text, cap))
+        paper["prompt"] = _fill_prompt(template, crit, paper, submitted_text)
         papers.append(paper)
 
     # Info por artigo (chave = DOI), na MESMA ordem dos prompts → consolidação.
     os.makedirs(P["outputs"], exist_ok=True)
     info = [{"id": p["doi"], "doi": p["doi"], "title": p["title"],
-             "abstract": p["abstract"], "keywords": p["keywords"]} for p in papers]
+             "abstract": p["abstract"], "keywords": p["keywords"],
+             "position": p["idx"] + 1, "bibtex_id": p["bibtex_id"],
+             "text_sha256": p["text_sha256"]} for p in papers]
     with open(P["article_info"], "w", encoding="utf-8") as f:
         json.dump(info, f, ensure_ascii=False, indent=2)
 

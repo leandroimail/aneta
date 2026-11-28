@@ -650,7 +650,7 @@ def normalize_doi(doi: str) -> str:
         return ""
     
     # Strip whitespace and convert to lowercase
-    normalized = doi.strip().lower()
+    normalized = doi.strip().lower().replace(r"\_", "_")
     
     # Remove common DOI prefixes
     prefixes = ['https://doi.org/', 'http://doi.org/', 'http://dx.doi.org/', 'https://dx.doi.org/', 'doi:']
@@ -716,12 +716,13 @@ def normalize_title(title: str) -> str:
 def match_bibtex_entries(filtered_json: List[Dict], 
                         bibtex_entries: List[Dict]) -> Tuple[List[Dict], MatchingStats]:
     """
-    Match filtered JSON records to BibTeX entries using three-tier hierarchy.
+    Match filtered JSON records to BibTeX entries.
     
     Matching Strategy:
-        1. Primary: DOI matching (normalized, case-insensitive)
-        2. Secondary: Title matching (normalized, punctuation removed)
-        3. Tertiary: BibTeX ID matching (exact)
+        1. Verified source BibTeX key, when supplied by the caller
+        2. DOI matching (normalized, case-insensitive)
+        3. BibTeX ID matching (exact)
+        4. Unique normalized title matching
     
     The function uses optimized lookup dictionaries for O(n) complexity.
     Unmatched entries are tracked with details for debugging.
@@ -775,16 +776,14 @@ def match_bibtex_entries(filtered_json: List[Dict],
                 if normalized_doi not in doi_lookup:
                     doi_lookup[normalized_doi] = bib
     
-    # Title lookup: normalized_title -> BibTeX entry
-    title_lookup: Dict[str, Dict] = {}
+    # A title shared by more than one entry is ambiguous.
+    title_lookup: Dict[str, Optional[Dict]] = {}
     for bib in bibtex_entries:
         title = bib.get('title', '')
         if title:
             normalized_title = normalize_title(title)
             if normalized_title:
-                # Store first occurrence
-                if normalized_title not in title_lookup:
-                    title_lookup[normalized_title] = bib
+                title_lookup[normalized_title] = None if normalized_title in title_lookup else bib
     
     # ID lookup: exact ID -> BibTeX entry
     id_lookup: Dict[str, Dict] = {}
@@ -798,37 +797,27 @@ def match_bibtex_entries(filtered_json: List[Dict],
     # Track matched BibTeX entries to avoid duplicates
     matched_bib_ids = set()
     
-    # Match each JSON record using three-tier hierarchy
     for record in filtered_json:
         matched_entry = None
-        match_method = None
-        
-        # Strategy 1: Try DOI matching (PRIMARY)
-        doi = record.get('doi', '')
-        if doi:
-            normalized_doi = normalize_doi(doi)
-            if normalized_doi and normalized_doi in doi_lookup:
-                matched_entry = doi_lookup[normalized_doi]
-                match_method = 'doi'
-                stats.matched_doi += 1
-        
-        # Strategy 2: Try Title matching (SECONDARY)
-        if not matched_entry:
-            title = record.get('article_title', record.get('title', ''))
-            if title:
-                normalized_title = normalize_title(title)
-                if normalized_title and normalized_title in title_lookup:
-                    matched_entry = title_lookup[normalized_title]
-                    match_method = 'title'
-                    stats.matched_title += 1
-        
-        # Strategy 3: Try ID matching (TERTIARY)
-        if not matched_entry:
-            record_id = record.get('id', '')
-            if record_id and record_id in id_lookup:
-                matched_entry = id_lookup[record_id]
-                match_method = 'id'
+
+        if '_source_bibtex_id' in record:
+            matched_entry = id_lookup.get(record['_source_bibtex_id'])
+            if matched_entry:
                 stats.matched_id += 1
+        else:
+            doi = normalize_doi(record.get('doi', ''))
+            matched_entry = doi_lookup.get(doi)
+            if matched_entry:
+                stats.matched_doi += 1
+            else:
+                matched_entry = id_lookup.get(record.get('id', ''))
+                if matched_entry:
+                    stats.matched_id += 1
+                else:
+                    title = record.get('article_title', record.get('title', ''))
+                    matched_entry = title_lookup.get(normalize_title(title)) if title else None
+                    if matched_entry:
+                        stats.matched_title += 1
         
         # Handle matched entry
         if matched_entry:

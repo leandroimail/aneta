@@ -16,8 +16,30 @@ from src.FilterRelevantPapers import (
     extract_predicates,
     build_selection_reason,
     annotate_with_decision,
+    match_bibtex_entries,
     write_decision_excel,
 )
+
+
+def test_matches_exact_id_before_shared_title():
+    entries = [{"ID": "one", "title": "Same title"}, {"ID": "two", "title": "Same title"}]
+    records = [{"id": "two", "article_title": "Same title"}, {"article_title": "Same title"}]
+
+    matches, stats = match_bibtex_entries(records, entries)
+
+    assert matches == [entries[1]]
+    assert stats.unmatched == 1
+
+
+def test_uses_verified_bibtex_key_even_with_conflicting_doi():
+    entries = [{"ID": "one", "doi": "10.1234/one"}, {"ID": "two", "doi": "10.1234/two"}]
+    records = [{"_source_bibtex_id": "two", "doi": "10.1234/one"},
+               {"_source_bibtex_id": "missing", "doi": "10.1234/one"}]
+
+    matches, stats = match_bibtex_entries(records, entries)
+
+    assert matches == [entries[1]]
+    assert stats.unmatched == 1
 
 
 # Clause autossuficiente (espelha o padrão atual do projeto), independente do YAML real.
