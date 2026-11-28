@@ -200,6 +200,27 @@ def _normalize_doi(value: str) -> str:
     return re.sub(r'^(?:https?://(?:dx\.)?doi\.org/|doi:)', '', str(value or "").strip().lower())
 
 
+# Hash do texto enviado em cada resposta salva, por diretório de LLM.
+TEXT_HASHES_FILE = "text_sha256.json"
+
+
+def _load_text_hashes(out_dir: str) -> Dict[str, str]:
+    try:
+        with open(os.path.join(out_dir, TEXT_HASHES_FILE), encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_text_hashes(out_dir: str, hashes: Dict[str, str]) -> None:
+    path = os.path.join(out_dir, TEXT_HASHES_FILE)
+    staged = path + ".tmp"
+    with open(staged, "w", encoding="utf-8") as f:
+        json.dump(hashes, f, indent=2, sort_keys=True)
+    os.replace(staged, path)
+
+
 # --------------------------------------------------------------------------- execução
 async def _process_papers_for_client(cfg, client, papers: List[Dict[str, Any]], raw_dir: str) -> int:
     rate_limit = cfg.rate_limit or get_rate_limit()
@@ -222,11 +243,15 @@ async def _process_papers_for_client(cfg, client, papers: List[Dict[str, Any]], 
     # sequence = idx ESTÁVEL (posição no bib completo). response_N alinhado entre LLMs.
     sequenced = [SequencedArticle(p["idx"], p["prompt"]) for p in papers]
     doi_by_idx = {p["idx"]: _normalize_doi(p.get("doi", "")) for p in papers}
+    text_hash_by_idx = {p["idx"]: p.get("text_sha256", "") for p in papers}
+    text_hashes = _load_text_hashes(out_dir)
 
     async def worker(article: SequencedArticle):
         idx = article.sequence
         fpath = os.path.join(out_dir, f"response_{idx + 1}_{cfg.name}_{cfg.model_name}_raw.txt")
+        fname = os.path.basename(fpath)
         expected_doi = doi_by_idx.get(idx, "")
+        current_hash = text_hash_by_idx.get(idx, "")
         if os.path.exists(fpath) and not cfg.overwrite:
             # Skip ROBUSTO (ciente do DOI): só pula se a resposta salva for DESTE paper —
             # evita reaproveitar um response_N de um conjunto/ordem anterior (colisão de índice).
@@ -236,7 +261,13 @@ async def _process_papers_for_client(cfg, client, papers: List[Dict[str, Any]], 
                     parsed = clean_and_parse_json(f.read())
                 saved_id = _normalize_doi(parsed.get("id", ""))
                 if saved_id == expected_doi:
-                    return
+                    # Respostas anteriores ao registro de hash não podem ser verificadas.
+                    if text_hashes.get(fname, current_hash) == current_hash:
+                        return
+                    # O texto mudou (ex.: PDF baixado de novo). Sem esta resposta, uma falha
+                    # na nova chamada aparece como voto faltante, não como voto obsoleto.
+                    os.replace(fpath, fpath + ".stale")
+                    print(f"Texto alterado desde a resposta salva: {fname}. Reclassificando.")
             except Exception:
                 pass
         async with sem:
@@ -252,6 +283,9 @@ async def _process_papers_for_client(cfg, client, papers: List[Dict[str, Any]], 
             # Salva no índice CORRETO do paper (alinhado entre LLMs para a consolidação).
             with open(fpath, "w", encoding="utf-8") as f:
                 f.write(article.raw_response)
+            if current_hash:
+                text_hashes[fname] = current_hash
+                _save_text_hashes(out_dir, text_hashes)
 
     await asyncio.gather(*[worker(a) for a in sequenced], return_exceptions=True)
 

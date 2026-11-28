@@ -347,8 +347,9 @@ def read_raw_responses(base_path: str) -> Dict[str, List[Dict[str, Any]]]:
                     
                     parsed_content = None
                     
-                    # Tentar ler JSON já processado primeiro
-                    if os.path.exists(processed_json_path):
+                    # Tentar ler JSON já processado primeiro, se não for anterior à resposta bruta
+                    if (os.path.exists(processed_json_path)
+                            and os.path.getmtime(processed_json_path) >= os.path.getmtime(file_path)):
                         try:
                             with open(processed_json_path, 'r', encoding='utf-8') as f:
                                 parsed_content = json.load(f)
@@ -495,6 +496,10 @@ def read_article_info(json_path: str) -> Dict[str, Dict[str, str]]:
                 'keywords': article.get('keywords', ''),
                 'doi': article.get('doi', '') or str(article_id)
             }
+            # Campos do full-text que ligam a resposta à entrada BibTeX e ao texto enviado.
+            for key in ('position', 'bibtex_id', 'text_sha256'):
+                if article.get(key):
+                    info[key] = article[key]
             s = str(article_id).strip()
             article_mapping[s] = info
             article_mapping[s.replace('_', '/')] = info
@@ -503,6 +508,12 @@ def read_article_info(json_path: str) -> Dict[str, Dict[str, str]]:
             article_mapping[s.replace('_', '/').lower()] = info
     
     return article_mapping
+
+
+def _response_position(response: Dict[str, Any]) -> Optional[int]:
+    """Lê N de response_N a partir do _response_id ("'00002" → 2)."""
+    value = str(response.get('_response_id', '')).lstrip("'")
+    return int(value) if value.isdecimal() else None
 
 
 def flatten_json_response(response: Dict[str, Any], articles: Dict[str, Dict[str, str]]) -> Dict[str, Any]:
@@ -541,7 +552,14 @@ def flatten_json_response(response: Dict[str, Any], articles: Dict[str, Dict[str
             flat_response['article_abstract'] = found_info.get('abstract', '')
             flat_response['article_keywords'] = found_info.get('keywords', '')
             flat_response['doi'] = found_info.get('doi', '') or raw_id
-    
+            if _response_position(response) == found_info.get('position'):
+                # A posição do arquivo response_N e o DOI da resposta apontam para o mesmo
+                # artigo. Só então a chave BibTeX é considerada verificada.
+                if found_info.get('bibtex_id'):
+                    flat_response['_source_bibtex_id'] = found_info['bibtex_id']
+                if found_info.get('text_sha256'):
+                    flat_response['text_sha256'] = found_info['text_sha256']
+
     # Processar perguntas de pesquisa
     if 'research_questions' in response:
         for q_key, q_value in response['research_questions'].items():
@@ -703,7 +721,10 @@ def consolidate_responses_by_doi(responses_data: Dict[str, List[Dict]],
                     'providers': set(),
                     'models': set()
                 }
-                
+                for meta_key in ('_source_bibtex_id', 'text_sha256'):
+                    if flat_response.get(meta_key):
+                        consolidated[key][meta_key] = flat_response[meta_key]
+
                 # Inicializar contadores para cada campo de resposta (sem prefixo de modelo)
                 for field_prefix in all_answer_fields:
                     consolidated[key][f'{field_prefix}_yes_count'] = 0
@@ -725,6 +746,9 @@ def consolidate_responses_by_doi(responses_data: Dict[str, List[Dict]],
                     consolidated[key]['article_abstract'] = flat_response.get('article_abstract', '')
                 if not consolidated[key]['article_keywords'] and flat_response.get('article_keywords'):
                     consolidated[key]['article_keywords'] = flat_response.get('article_keywords', '')
+                for meta_key in ('_source_bibtex_id', 'text_sha256'):
+                    if meta_key not in consolidated[key] and flat_response.get(meta_key):
+                        consolidated[key][meta_key] = flat_response[meta_key]
             
             # Atualizar contadores gerais
             consolidated[key]['total_responses'] += 1
@@ -793,8 +817,8 @@ def create_consolidated_excel(consolidated_data: List[Dict[str, Any]],
     
     # Reordenar colunas para melhor legibilidade
     # Colunas básicas primeiro
-    basic_cols = ['_response_id', 'id', 'doi', 'article_title', 'article_abstract', 'article_keywords', 
-                  'total_responses', 'providers', 'models']
+    basic_cols = ['_response_id', 'id', 'doi', 'article_title', 'article_abstract', 'article_keywords',
+                  '_source_bibtex_id', 'text_sha256', 'total_responses', 'providers', 'models']
     
     # Colunas de contagem (sem prefixo de modelo)
     count_cols = [col for col in df.columns if col not in basic_cols]

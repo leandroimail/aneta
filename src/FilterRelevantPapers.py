@@ -800,8 +800,11 @@ def match_bibtex_entries(filtered_json: List[Dict],
     for record in filtered_json:
         matched_entry = None
 
-        if '_source_bibtex_id' in record:
-            matched_entry = id_lookup.get(record['_source_bibtex_id'])
+        source_id = record.get('_source_bibtex_id')
+        # A consolidação grava a chave só quando a posição e o DOI concordam.
+        # Registros antigos chegam sem a chave (ou com null) e seguem pelo DOI.
+        if isinstance(source_id, str) and source_id.strip():
+            matched_entry = id_lookup.get(source_id)
             if matched_entry:
                 stats.matched_id += 1
         else:
