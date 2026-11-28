@@ -38,8 +38,9 @@ gate before spending effort on PDF downloads, so the human reviews the selection
 
 ## Human-in-the-loop
 
-- The selection is a gate: never auto-advance to downloads -- present the decision summary
-  and the borderline list, and wait for confirmation.
+- The selection is a gate before downloads: present the decision summary and the
+  borderline list, and wait for confirmation. Continue without waiting only when the human
+  delegated this gate explicitly, and record the summary in that case.
 - If a provider partially failed (uneven votes), recommend a quick re-run (it only fills the
   gaps) before trusting the counts.
 
@@ -47,7 +48,8 @@ gate before spending effort on PDF downloads, so the human reviews the selection
 
 - [ ] All papers classified by the full panel (even per-LLM coverage, or re-run to fill).
 - [ ] Consolidation + filter produced the decision spreadsheet with per-paper motivation.
-- [ ] Decision summary (counts + borderline + low-vote) presented and confirmed by the human.
+- [ ] Decision summary (counts + borderline + low-vote) presented and confirmed by the human
+      (or recorded under explicit delegation).
 
 ## Skills used
 - aneta-runner

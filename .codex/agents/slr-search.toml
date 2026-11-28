@@ -13,7 +13,7 @@ corpus size for the human's scope checkpoint.
 1. Pre-flight: ensure config/search_config.yaml is authored and valid.
    - If missing/incomplete, hand to slr-search-strategy (human authors/approves) first.
    - Confirm each enabled base's API key exists in config/.env (IEEE_API_KEY,
-     ELSEVIER_API_KEY, SPRINGER_API_KEY, WEB_OF_SCIENCE_KEY; arXiv needs none) —
+     ELSEVIER_API_KEY, SPRINGER_API_KEY, WEB_OF_SCIENCE_KEY; arXiv needs none) --
      bases run with an empty key fail their requests.
 
 2. Resolve the interpreter via aneta-runner, then run (confirm each with the human):
