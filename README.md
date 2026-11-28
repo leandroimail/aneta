@@ -281,11 +281,11 @@ tail -f "$LOG"
 
 ## Agentic Facilitator (Human-in-the-Loop)
 
-Aneta includes a complete suite of agent definitions and skills located in `.agents/` (mirrored for Claude Code, Codex, and Antigravity):
+Aneta includes a complete suite of agent definitions and skills. The canonical sources are `AGENTS.md` and `.agents/`. `scripts/sync_harnesses.py` generates the copies for Claude Code, OpenCode, and Codex (see [docs/tecnica/facilitador.md](docs/tecnica/facilitador.md)):
 
 | Agent / Skill | Trigger / Purpose |
 |---------------|-------------------|
-| `slr-orchestrator` | **Master Coordinator**: Walks through the pipeline step-by-step, asks for human approval before every stage, and reports funnel gates. |
+| `slr-orchestrator` | **Master Coordinator**: Walks through the pipeline step by step and reports funnel gates. By default it asks for human approval before every stage. Under explicit delegation it runs the delegated stages with the same checks and stops at the first failed check. |
 | `slr-status` | **Funnel & Resume**: Detects current pipeline phase and displays PRISMA funnel statistics from `.data/` artifacts (no LLM calls). |
 | `slr-setup` | Guides methodology authoring (protocol, questions, inclusion criteria, LLM setup). |
 | `slr-search` | Manages search execution and corpus building. |
@@ -296,7 +296,7 @@ Aneta includes a complete suite of agent definitions and skills located in `.age
 | `slr-reporting` | Builds PRISMA funnels and exports deliverables. |
 
 ### How to use with an AI Assistant:
-In your AI IDE chat (Antigravity, Claude Code, Codex), simply ask:
+In your AI IDE chat (Antigravity, Claude Code, Codex, OpenCode), simply ask:
 > *"Start the systematic review"* or *"Where are we in the review?"* or `slr-orchestrator`
 
 The orchestrator will inspect the current repository state, display progress, and suggest the exact next step for your confirmation.

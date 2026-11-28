@@ -16,6 +16,7 @@ Quando o usuário solicitar execução, progresso ou gerenciamento da revisão s
    ```
 3. **Segurança de Segredos:** Nunca imprima nem versione chaves de API (`config/.env` e `.data/` são estritamente gitignored).
 4. **Idempotência e Retomada:** As etapas de busca, enriquecimento, triagem e download são cientes de DOI. Reexecutar pula artigos já concluídos.
+5. **Fonte Canônica de Agentes e Skills:** Edite as regras só no `AGENTS.md` e os agentes e as skills só em `.agents/`. Depois, rode `"$PY" scripts/sync_harnesses.py` para gerar as cópias de `.claude/`, `.opencode/`, `.codex/` e o `GEMINI.md`.
 
 ---
 

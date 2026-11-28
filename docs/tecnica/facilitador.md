@@ -1,12 +1,15 @@
 # Facilitador agêntico (cross-IDE)
 
-O repositório traz um **facilitador de IA** que conduz o pipeline do Aneta passo a passo,
-**confirmando cada comando com você**. Ele é compatível com **Claude Code**, **OpenCode**
-e **OpenAI Codex**, a partir de um conjunto único de agentes e skills.
+O repositório traz um **facilitador de IA** que conduz o pipeline do Aneta passo a passo
+e, por padrão, **confirma cada passo com você**. Ele é compatível com **Antigravity**,
+**Claude Code**, **OpenCode** e **OpenAI Codex**, a partir de um conjunto único de agentes
+e skills.
 
-Princípio central: o facilitador **nunca decide a metodologia** e **nunca roda um passo
-sem o seu aval**. A metodologia é sua; os agentes apenas entrevistam, rascunham, validam,
-executam e relatam.
+Princípio central: o facilitador **nunca decide a metodologia**. Por padrão, ele **não roda
+um passo sem o seu aval**. Se você delegar fases de forma explícita, ele roda essas fases
+com as mesmas verificações, registra as evidências e as decisões relevantes e para na
+primeira verificação que falhar. A metodologia é sua; os agentes apenas entrevistam,
+rascunham, validam, executam e relatam.
 
 ---
 
@@ -17,8 +20,8 @@ Comece pelo **orquestrador** na IDE em uso:
 - `/slr-orchestrator`, "start systematic review", "continue the review", `/status`.
 
 Ele detecta a fase atual (reentrada/retomada), propõe o próximo passo, mostra o funil e
-espera sua confirmação antes de rodar. Você pode ajustar, pular, refazer uma fase anterior
-ou parar a qualquer momento.
+espera sua confirmação antes de rodar, exceto nas fases que você delegou. Você pode
+ajustar, pular, refazer uma fase anterior ou parar a qualquer momento.
 
 Se você não quiser usar agentes, execute `aneta.py` diretamente com o padrão descrito em
 [como executar](../como-fazer/executar.md). O resultado é o mesmo pipeline; o facilitador
@@ -36,12 +39,15 @@ apenas adiciona detecção de fase, checkpoints humanos e execução assistida d
 | `slr-abstract-screening` | Fase 2 — triagem por abstract | `--abstract_classifier_llm_one_on_one_async` → `--select_abstracts` |
 | `slr-acquisition` | Fase 3 — aquisição | `--download_pdf_async` / `--download_pdf_assisted` → `--read_pdfs` |
 | `slr-fulltext-screening` | Fase 4 — triagem por texto completo | `--fulltext_classifier_llm_async` → `--select_fulltext` |
-| `slr-reporting` | Fase 5 — relatório/entrega | `--pipeline_report` → `--export_final` |
+| skill `slr-bibliometry` (rodada pelo orquestrador) | Fases 2.5 e 5 — bibliometria (opcionais) | `--bibliometry_async --stage post_abstract` / `--stage final` |
+| `slr-reporting` | Fase 6 — relatório/entrega | `--pipeline_report` → `--export_final` |
 
-Cada fase confirma com você antes de rodar e de novo antes de avançar. Os checkpoints
-humanos (onde você decide) são: configs/`protocol.md` após o setup; escopo após a busca;
+Cada fase confirma com você antes de rodar e de novo antes de avançar, exceto as fases
+que você delegou de forma explícita. Os checkpoints humanos (onde você decide) são:
+configs/`protocol.md` após o setup; escopo após a busca, com a auditoria do filtro SQL;
 selecionados vs rejeitados após cada triagem (gate antes de gastar com downloads);
-cobertura e Cloudflare após o download; funil + pasta de entrega ao final.
+bibliometria, quando executada; cobertura e Cloudflare após o download; funil + pasta de
+entrega ao final.
 
 ---
 
@@ -65,6 +71,8 @@ cobertura e Cloudflare após o download; funil + pasta de entrega ao final.
 | `slr-status` | detecta a fase e resume o funil a partir de `.data/` (não roda nada caro) |
 | `slr-decision-review` | resume o resultado de uma triagem para o checkpoint humano (limítrofes, poucos votos) |
 | `slr-pdf-acquisition` | playbook de download, incluindo o modo assistido (Cloudflare) |
+| `slr-bibliometry` | bibliometria opcional após o abstract (Fase 2.5) e no corpus final (Fase 5) |
+| `slr-orchestrator` | a coordenação do agente `slr-orchestrator`, em forma de skill (ex.: `/slr-orchestrator`) |
 
 > O `aneta-runner` é a fonte única de verdade de **como** invocar `aneta.py` (resolve o
 > interpretador + padrão de execução em background). Ver
@@ -74,23 +82,39 @@ cobertura e Cloudflare após o download; funil + pasta de entrega ao final.
 
 ## Layout cross-IDE
 
-A fonte de verdade das regras é o `AGENTS.md`. As skills canônicas vivem em
-`.agents/skills/`; os arquivos de agente são adaptadores por IDE da mesma definição em
-`.agents/agents/`.
+A fonte de verdade das regras é o `AGENTS.md`. A fonte das skills e dos agentes é a
+pasta `.agents/`. Edite só essas fontes: o script `scripts/sync_harnesses.py` gera as
+cópias de cada harness, e o teste `tests/test_harness_sync.py` falha se alguma cópia
+divergir.
 
 ```
-AGENTS.md                this file — regras canônicas (fonte única)
-.agents/skills/          skills CANÔNICAS (carregadas por OpenCode e Codex)
-.agents/agents/          definições de agente (markdown neutro)
-.claude/skills/          cópia das skills para o Claude Code (idêntica a .agents/skills/)
-.claude/agents/          subagentes do Claude Code
-.opencode/agents/        agentes do OpenCode (mode/permission)
-.codex/agents/           agentes do OpenAI Codex (.toml)
+AGENTS.md                  regras canônicas (fonte única)
+GEMINI.md                  cópia gerada do AGENTS.md
+.agents/skills/            skills canônicas
+.agents/agents/            agentes canônicos
+.claude/skills/            cópia gerada de .agents/skills/
+.claude/agents/            cópia gerada de .agents/agents/
+.opencode/agents/          agentes gerados para o OpenCode (mode/permission)
+.codex/agents/             agentes gerados para o OpenAI Codex (.toml)
+scripts/sync_harnesses.py  gera as cópias; com --check, só verifica
 ```
 
-As skills são carregadas de `.agents/skills/` (OpenCode/Codex) e `.claude/skills/`
-(Claude Code) — as duas árvores são idênticas. Os arquivos de agente são adaptações por
-IDE das mesmas definições em `.agents/agents/`.
+O que cada harness carrega neste repositório:
+
+| Harness | Regras | Skills | Agentes |
+|---|---|---|---|
+| Antigravity (IDE e CLI `agy`) | `AGENTS.md` e `GEMINI.md` | `.agents/skills/` | `.agents/agents/` |
+| Claude Code | `AGENTS.md` (o repositório não tem `CLAUDE.md`) | `.claude/skills/` | `.claude/agents/` |
+| OpenAI Codex | `AGENTS.md` | `.agents/skills/` | `.codex/agents/` |
+| OpenCode | `AGENTS.md` | `.agents/skills/` e `.claude/skills/` (idênticas; vale `.agents/`) | `.opencode/agents/` |
+| Gemini CLI (substituído pelo Antigravity CLI) | `GEMINI.md` | `.agents/skills/` | — |
+
+Depois de editar o `AGENTS.md` ou qualquer arquivo em `.agents/`, gere as cópias:
+
+```bash
+PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
+"$PY" scripts/sync_harnesses.py
+```
 
 ---
 
