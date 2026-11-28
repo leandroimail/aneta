@@ -3,7 +3,7 @@
 
 Usage:   python validate_search.py config/search_config.yaml
          python validate_search.py config/search_config.yaml --bib select_bibs.bib --audit scope.csv
-Exit:    0 valid | 1 invalid | 2 file/parse error.
+Exit:    0 valid | 1 invalid | 2 file/parse error. WARN lines do not change the exit code.
 """
 import argparse
 import csv
@@ -20,7 +20,10 @@ except ImportError:
     sys.exit(2)
 
 KNOWN_BASES = ["arxiv", "science_direct", "spring_nature", "web_of_science", "ieee", "scopus", "acm"]
+SEARCHABLE_BASES = [base for base in KNOWN_BASES if base != "acm"]
 REPO_ROOT = Path(__file__).resolve().parents[4]
+# The parser and the SQL check use Aneta's own modules from src/.
+sys.path.insert(0, str(REPO_ROOT))
 
 
 def _validate_scope(config: Path, bib: Path, audit: Path | None) -> bool:
@@ -71,21 +74,25 @@ def main(path: Path, bib: Path | None = None, audit: Path | None = None) -> int:
         print(f"ERROR: {path} top level must be a mapping.", file=sys.stderr)
         return 2
 
-    issues = []
-    enabled = [b for b in KNOWN_BASES if data.get(b) is True]
-    if bib and data.get("corpus_parsifal") is True:
+    issues, warnings = [], []
+    enabled = [b for b in SEARCHABLE_BASES if data.get(b) is True]
+    if data.get("corpus_parsifal") is True:
         enabled.append("corpus_parsifal")
+        warnings.append("corpus_parsifal: records come from historical exports; "
+                        "aneta --search does not query them.")
     if not enabled:
-        issues.append("no database enabled (set at least one of "
-                      f"{', '.join(b for b in KNOWN_BASES if b != 'acm')} to true).")
-    if data.get("acm") is True and not bib:
-        issues.append("acm is enabled but not API-supported (search will skip it).")
+        issues.append("no source enabled (set at least one of "
+                      f"{', '.join(SEARCHABLE_BASES)} or corpus_parsifal to true).")
+    if data.get("acm") is True:
+        warnings.append("acm is enabled but not API-supported (search will skip it).")
+
+    for warning in warnings:
+        print(f"WARN: {warning}")
 
     ss = data.get("search_string")
     if not isinstance(ss, str) or not ss.strip():
         issues.append("search_string: missing or empty.")
     else:
-        sys.path.insert(0, str(REPO_ROOT))
         from src.SeachDataBases.query_language import QueryParseError, parse_query
 
         try:
