@@ -1,11 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pymupdf
+
 from src.PdfCache import PdfCache, inspect_folder
 
 
 def pdf(marker):
-    return b"%PDF-1.5\n" + marker * 1100 + b"\n%%EOF"
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((60, 100), marker.decode())
+        document.set_metadata({"title": marker.decode() * 1100})
+        return document.tobytes(no_new_id=True)
 
 
 def test_two_reviews_with_overlap(tmp_path, monkeypatch):

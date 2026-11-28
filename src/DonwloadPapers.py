@@ -12,6 +12,9 @@ import re
 from typing import Optional, Tuple, Dict, List, Set
 from dotenv import load_dotenv
 from src.PdfCache import PdfCache
+from src.PDFValidation import (
+    elsevier_declared_page_count, is_elsevier_first_page_preview, is_replacement_notice, is_supplement_file,
+)
 from src.Database import create_lancedb_instance, save_bibliographic_database, fetch_bibliographic_database
 
 
@@ -141,6 +144,23 @@ def build_pdf_referers(original_url: str, sanitized: Optional[str], sanitized_al
     return referers
 
 
+_SPRINGER_LINK_HOSTS = {"link.springer.com", "link.springernature.com"}
+
+
+def _springer_pdf_url(landing_url, doi=None):
+    parsed = urllib.parse.urlsplit(landing_url)
+    if parsed.scheme != "https" or parsed.hostname not in _SPRINGER_LINK_HOSTS:
+        return None
+    landing = re.fullmatch(
+        r"/(?:article|chapter)/(10\.\d{4,9}/[^\s]+)",
+        urllib.parse.unquote(parsed.path).rstrip("/"), re.IGNORECASE,
+    )
+    if not landing or (doi and normalize_doi(doi) != landing[1].lower()):
+        return None
+    encoded = urllib.parse.quote(landing[1], safe="/")
+    return f"https://{parsed.hostname}/content/pdf/{encoded}.pdf"
+
+
 def extract_pdf_from_html(base_url: str, html_content: str) -> Optional[str]:
     """
     Procura referências a PDFs dentro de uma resposta HTML (IEEEXplore, etc.).
@@ -148,6 +168,22 @@ def extract_pdf_from_html(base_url: str, html_content: str) -> Optional[str]:
     """
     if not html_content:
         return None
+    landing = urllib.parse.urlsplit(base_url)
+    if landing.hostname in _SPRINGER_LINK_HOSTS:
+        # A página contém PDFs de obras relacionadas e anexos.
+        return _springer_pdf_url(base_url)
+
+    item = re.search(r"/handle/([^/]+/[^/]+)(?:/|$)", landing.path)
+    if not item and landing.hostname in {"hdl.handle.net", "handle.net"}:
+        item = re.fullmatch(r"/([^/]+/[^/]+)/?", landing.path)
+
+    def candidate_url(value: str) -> Optional[str]:
+        url = urllib.parse.urljoin(base_url, value)
+        file_item = re.search(r"/bitstream/(?:handle/)?([^/]+/[^/]+)/",
+                              urllib.parse.urlsplit(url).path)
+        if item and file_item and item[1] != file_item[1]:
+            return None
+        return url
 
     try:
         from bs4 import BeautifulSoup
@@ -160,7 +196,8 @@ def extract_pdf_from_html(base_url: str, html_content: str) -> Optional[str]:
 
         iframe = soup.find("iframe", src=lambda s: isinstance(s, str) and s.lower().endswith(".pdf"))
         if iframe and iframe.get("src"):
-            return urllib.parse.urljoin(base_url, iframe["src"])
+            if url := candidate_url(iframe["src"]):
+                return url
 
         meta_refresh = soup.find("meta", attrs={"http-equiv": lambda v: isinstance(v, str) and v.lower() == "refresh"})
         if meta_refresh:
@@ -168,11 +205,13 @@ def extract_pdf_from_html(base_url: str, html_content: str) -> Optional[str]:
             if "url=" in content.lower():
                 target = content.split("=", 1)[-1].strip()
                 if target.lower().endswith(".pdf"):
-                    return urllib.parse.urljoin(base_url, target)
+                    if url := candidate_url(target):
+                        return url
 
         link = soup.find("a", href=lambda h: isinstance(h, str) and h.lower().endswith(".pdf"))
         if link and link.get("href"):
-            return urllib.parse.urljoin(base_url, link["href"])
+            if url := candidate_url(link["href"]):
+                return url
 
     # Fallback com regex simples (caso BeautifulSoup não esteja instalado)
     candidates = []
@@ -195,7 +234,8 @@ def extract_pdf_from_html(base_url: str, html_content: str) -> Optional[str]:
             continue
         # Poucos casos trazem HTML escaped (&amp;)
         normalized = normalized.replace("&amp;", "&")
-        return urllib.parse.urljoin(base_url, normalized)
+        if url := candidate_url(normalized):
+            return url
 
     return None
 
@@ -230,7 +270,47 @@ def validate_pdf_file(file_path: str, expected_size: Optional[int] = None, min_s
     except OSError as exc:
         return False, f"Erro ao validar PDF: {exc}"
 
+    try:
+        import pymupdf
+
+        with pymupdf.open(file_path, filetype="pdf") as document:
+            if document.needs_pass or not document.page_count or document.is_repaired:
+                return False, "PDF protegido, sem páginas ou com estrutura corrompida."
+            first_page = document.load_page(0)
+            document.load_page(document.page_count - 1)
+            prefix_pages = 0
+            first_text = first_page.get_text()
+            if is_supplement_file(first_text):
+                return False, "O PDF contém material suplementar da publicação."
+            if is_replacement_notice(first_text, document.page_count):
+                return False, "O PDF contém um aviso editorial de retirada no lugar do artigo."
+            if is_elsevier_first_page_preview(first_text, document.page_count):
+                return False, "O PDF contém só a primeira página da publicação da Elsevier."
+            expected_pages = elsevier_declared_page_count(first_text)
+            if expected_pages is None and document.page_count > 1:
+                second_text = document.load_page(1).get_text()
+                if is_replacement_notice(f"{first_text}\n{second_text}", document.page_count):
+                    return False, "O PDF contém um aviso editorial de retirada no lugar do artigo."
+                expected_pages = elsevier_declared_page_count(second_text)
+                prefix_pages = int(expected_pages is not None)
+            article_pages = document.page_count - prefix_pages
+            if expected_pages is not None and article_pages < expected_pages:
+                return False, f"PDF parcial: {article_pages} de {expected_pages} páginas declaradas."
+    except (OSError, RuntimeError, ValueError) as exc:
+        return False, f"Não foi possível abrir o PDF: {exc}"
+
     return True, f"PDF válido ({file_size} bytes)."
+
+
+def _reuse_valid_pdf(pdf_path, skip_validation):
+    if not os.path.isfile(pdf_path):
+        return False
+    if skip_validation or validate_pdf_file(pdf_path)[0]:
+        return True
+    quarantine = tempfile.mkdtemp(prefix="pdf-invalido-", dir=os.path.dirname(pdf_path))
+    os.replace(pdf_path, os.path.join(quarantine, os.path.basename(pdf_path)))
+    print(f"PDF existente inválido. Cópia preservada em {quarantine}.")
+    return False
 
 
 def _save_response_content(response: requests.Response, file_path: str, binary: bool = True, skip_validation: bool = False) -> bool:
@@ -250,7 +330,7 @@ def _save_response_content(response: requests.Response, file_path: str, binary: 
     expected_length: Optional[int] = None
 
     content_length = response.headers.get("Content-Length")
-    if content_length is not None:
+    if content_length is not None and response.headers.get("Content-Encoding", "identity").lower() in ("", "identity"):
         try:
             expected_length = int(content_length)
         except ValueError:
@@ -411,6 +491,30 @@ def download_pdf_url(url: Optional[str], file_path: str, timeout: int = 20, skip
     Tenta a URL original, versões sanitizadas e combinações de Referer/cookies para domínios mais exigentes.
     """
     if not url:
+        return False
+
+    try:
+        parsed_url = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    if (parsed_url.scheme in {"http", "https"} and parsed_url.hostname in _SPRINGER_LINK_HOSTS
+            and re.fullmatch(r"/content/pdf/10\.\d{4,9}/.+", parsed_url.path, re.IGNORECASE)):
+        # Crossref also returns older Springer URLs over HTTP and without the PDF suffix.
+        path = parsed_url.path
+        if not path.lower().endswith(".pdf"):
+            path += ".pdf"
+        url = urllib.parse.urlunsplit(("https", parsed_url.hostname, path, parsed_url.query, ""))
+        # O endpoint da editora serve HTML para o User-Agent legado deste módulo.
+        # Use negociação de conteúdo HTTP comum para o endpoint de arquivo.
+        try:
+            with requests.get(url, headers={"Accept": "application/pdf, */*;q=0.8"},
+                              stream=True, timeout=timeout) as response:
+                content_type = response.headers.get("Content-Type", "").lower()
+                if response.status_code == 200 and ("pdf" in content_type or "octet-stream" in content_type):
+                    return _save_response_content(response, file_path, skip_validation=skip_validation)
+                print(f"Springer Nature Link não retornou PDF (HTTP {response.status_code}).")
+        except requests.RequestException as exc:
+            print(f"Falha HTTP no PDF da Springer Nature: {type(exc).__name__}.")
         return False
 
     session = SESSION
@@ -640,7 +744,7 @@ def download_arxiv_entry(entry, pdf_dir, logs, skip_validation=False):
     # URL para PDF (substituir 'abs' por 'pdf')
     pdf_url = url.replace("abs", "pdf")
     
-    if os.path.exists(pdf_path):
+    if _reuse_valid_pdf(pdf_path, skip_validation):
         print(f"PDF já baixado: {pdf_path}")
         logs["downloaded"].append(f"{doi} -> PDF já baixado")
         return True
@@ -1042,7 +1146,8 @@ def download_doi_entry(entry, pdf_dir, logs, failed_entries, skip_validation=Fal
         failed_entries: List to store failed entries
         skip_validation: If True, skips PDF validation checks
     """
-    doi = entry.get("doi", "").strip()
+    bib_doi = entry.get("doi", "").strip()
+    doi = bib_doi.replace(r"\_", "_")
     title = entry.get("title", "").strip()
     if not doi:
         print("Entrada sem DOI.")
@@ -1050,11 +1155,11 @@ def download_doi_entry(entry, pdf_dir, logs, failed_entries, skip_validation=Fal
         entry_id = entry.get("ID", "entrada_desconhecida")
         logs["failed"].append(f"{entry_id} -> Não foi possível baixar pois artigo não possui DOI: Titulo: {title}")
         return False
-    filename = sanitize_filename(doi) + ".pdf"
+    filename = sanitize_filename(bib_doi) + ".pdf"
     pdf_path = os.path.join(pdf_dir, filename)
     
     # 1. Verificar se o PDF já foi baixado
-    if os.path.exists(pdf_path):
+    if _reuse_valid_pdf(pdf_path, skip_validation):
         print(f"PDF já baixado: {pdf_path}")
         logs["downloaded"].append(f"{doi} -> PDF já baixado")
         return True
@@ -1099,6 +1204,10 @@ def download_doi_entry(entry, pdf_dir, logs, failed_entries, skip_validation=Fal
             print("Validação do PDF falhou após download via DOI direto. Tentando outras fontes...")
         else:
             print("Download direto não retornou PDF. Tentando encontrar link de PDF em bases acadêmicas...")
+            springer_pdf = _springer_pdf_url(response.url, doi) if response is not None else None
+            if springer_pdf and download_pdf_url(springer_pdf, pdf_path, skip_validation=skip_validation):
+                logs["downloaded"].append(f"{doi} -> PDF via Springer Nature Link")
+                return True
     except Exception as e:
         print(f"Erro no download direto via DOI: {e}")
     finally:
@@ -1215,7 +1324,8 @@ async def _playwright_fetch_one(context, doi, pdf_dir, skip_validation):
     page = await context.new_page()
     try:
         try:
-            await page.goto("https://doi.org/" + doi, wait_until="domcontentloaded", timeout=45000)
+            await page.goto("https://doi.org/" + doi.replace(r"\_", "_"),
+                            wait_until="domcontentloaded", timeout=45000)
         except Exception:
             pass  # mesmo com erro de navegação, ainda tentamos achar o PDF pela URL final
 
@@ -1235,16 +1345,19 @@ async def _playwright_fetch_one(context, doi, pdf_dir, skip_validation):
                 pass
             candidates.append(f"https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber={num}&ref=")
 
-        # Genérico: meta citation_pdf_url, links e iframes que apontem para PDF.
-        try:
-            meta = await page.eval_on_selector_all('meta[name="citation_pdf_url"]', "els => els.map(e => e.content)")
-            candidates += [x for x in meta if x]
-            hrefs = await page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)")
-            candidates += [h for h in hrefs if h and "pdf" in h.lower()][:5]
-            ifr = await page.eval_on_selector_all("iframe", "els => els.map(e => e.src)")
-            candidates += [s for s in ifr if s and "pdf" in s.lower()]
-        except Exception:
-            pass
+        if urllib.parse.urlsplit(url).hostname in _SPRINGER_LINK_HOSTS:
+            official_pdf = _springer_pdf_url(url, doi)
+            candidates = [official_pdf] if official_pdf else []
+        else:
+            try:
+                meta = await page.eval_on_selector_all('meta[name="citation_pdf_url"]', "els => els.map(e => e.content)")
+                candidates += [x for x in meta if x]
+                hrefs = await page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)")
+                candidates += [h for h in hrefs if h and "pdf" in h.lower()][:5]
+                ifr = await page.eval_on_selector_all("iframe", "els => els.map(e => e.src)")
+                candidates += [s for s in ifr if s and "pdf" in s.lower()]
+            except Exception:
+                pass
 
         # Tenta cada candidato baixando via a sessão autenticada do navegador.
         seen = set()
@@ -1501,6 +1614,29 @@ def _looks_blocked(page) -> bool:
 def _pdf_candidates(page, doi) -> List[str]:
     """Monta URLs candidatas de PDF: padrões por publisher + meta citation_pdf_url + links."""
     url = page.url or ""
+    if urllib.parse.urlsplit(url).hostname in _SPRINGER_LINK_HOSTS:
+        canonical = _springer_pdf_url(url, doi)
+        if canonical is None:
+            return []
+        try:
+            links = page.eval_on_selector_all(
+                'meta[name="citation_pdf_url"], a[href]',
+                "els => els.map(e => e.content || e.href)",
+            )
+        except Exception:
+            links = []
+        expected_path = urllib.parse.unquote(urllib.parse.urlsplit(canonical).path).lower()
+        candidates = [canonical]
+        for link in links:
+            if not link:
+                continue
+            candidate = urllib.parse.urljoin(url, link)
+            parsed = urllib.parse.urlsplit(candidate)
+            if (parsed.scheme == "https" and parsed.hostname in _SPRINGER_LINK_HOSTS
+                    and urllib.parse.unquote(parsed.path).lower() == expected_path
+                    and candidate not in candidates):
+                candidates.append(candidate)
+        return candidates
     c: List[str] = []
     if doi.startswith("10.1145"):
         c.append(f"https://dl.acm.org/doi/pdf/{doi}")
@@ -1560,7 +1696,8 @@ def _navigate_capture(page, cand, pdf_path, skip_validation, timeout=12000) -> b
     def on_resp(r):
         try:
             ct = (r.headers.get("content-type") or "").lower()
-            if "application/pdf" in ct:
+            if ("resp" not in holder and r.status == 200 and "application/pdf" in ct
+                    and r.request.is_navigation_request() and r.frame == page.main_frame):
                 holder["resp"] = r
         except Exception:
             pass
@@ -1723,9 +1860,11 @@ def _cache_pdfs(entries, pdf_dir, *, store=False):
         path = os.path.join(pdf_dir, sanitize_filename(filename_id) + ".pdf")
         try:
             if store:
-                cache.store(identifier, path, pin=True)
+                if validate_pdf_file(path)[0]:
+                    cache.store(identifier, path, pin=True)
             elif os.path.isfile(path):
-                cache.store(identifier, path, pin=True, historical=True)
+                if validate_pdf_file(path)[0]:
+                    cache.store(identifier, path, pin=True, historical=True)
             else:
                 cache.restore(identifier, path)
         except OSError as exc:
@@ -1894,6 +2033,32 @@ def _hitl_manual_download(context, page, doi, pdf_path, skip_validation, wait_se
 
 
 def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, assisted=False):
+    """Baixa por CDP e devolve as entradas pendentes na ordem original."""
+    try:
+        workers = max(1, min(8, int(os.getenv("DOWNLOAD_CDP_CONCURRENT", "1"))))
+    except ValueError:
+        workers = 1
+    if assisted or port or workers == 1 or len(entries) <= 1:
+        return _download_cdp_profile(entries, pdf_dir, logs, skip_validation, port, assisted)
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    # Cada sessão tem seu próprio Chrome. Fechar uma conexão não interrompe as outras.
+    batches = [entries[i::workers] for i in range(min(workers, len(entries)))]
+    pending = set()
+    with ThreadPoolExecutor(max_workers=len(batches)) as executor:
+        scheduled = [(batch, executor.submit(_download_cdp_profile, batch, pdf_dir, logs,
+                                              skip_validation, 0, False)) for batch in batches]
+        for batch, future in scheduled:
+            try:
+                pending.update(id(entry) for entry in future.result())
+            except Exception as error:
+                print(f"Falha em um perfil do navegador: {type(error).__name__}")
+                pending.update(id(entry) for entry in batch)
+    return [entry for entry in entries if id(entry) in pending]
+
+
+def _download_cdp_profile(entries, pdf_dir, logs, skip_validation, port, assisted):
     """
     Baixa via CDP conectado a um Chrome REAL **headful**.
 
@@ -1905,17 +2070,17 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
     Headless NÃO funciona aqui (o Cloudflare detecta), por isso é headful: abre uma janela
     do Chrome que fecha sozinha ao final. Requer Google Chrome instalado.
 
-    Returns: lista de DOIs baixados.
+    Returns: entradas que continuam pendentes.
     """
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         print("⚠ Playwright não instalado. Pulando etapa CDP.")
-        return []
+        return entries
     chrome = _find_chrome()
     if not chrome:
         print("⚠ Google Chrome não encontrado — modo CDP indisponível. Pulando etapa.")
-        return []
+        return entries
 
     import subprocess
     import urllib.request
@@ -1938,11 +2103,16 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
     print("  (uma janela do Chrome vai abrir e fechar automaticamente)")
     print("=================================================\n")
 
-    proc = subprocess.Popen(
-        [chrome, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
-         "--no-first-run", "--no-default-browser-check", "about:blank"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    try:
+        proc = subprocess.Popen(
+            [chrome, f"--remote-debugging-port={port}", f"--user-data-dir={profile}",
+             "--no-first-run", "--no-default-browser-check", "about:blank"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+    except OSError as error:
+        print(f"⚠ Falha ao abrir o Chrome: {error}")
+        shutil.rmtree(profile, ignore_errors=True)
+        return entries
     downloaded: List[str] = []
     try:
         ready = False
@@ -1950,7 +2120,7 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
             if proc.poll() is not None:
                 print("⚠ O Chrome encerrou logo após abrir (provável conflito com um Chrome já aberto).")
                 print("   Feche TODAS as janelas do Google Chrome e rode novamente.")
-                return []
+                return entries
             try:
                 urllib.request.urlopen(f"http://localhost:{port}/json/version", timeout=2)
                 ready = True
@@ -1959,7 +2129,7 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
                 time.sleep(1)
         if not ready:
             print("⚠ CDP não respondeu a tempo (45s). Feche o Chrome aberto e tente novamente.")
-            return []
+            return entries
 
         with sync_playwright() as p:
             browser = p.chromium.connect_over_cdp(f"http://localhost:{port}")
@@ -1972,10 +2142,11 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
                 if os.path.exists(pdf_path):
                     downloaded.append(doi)
                     continue
+                source_doi = doi.replace(r"\_", "_")
                 page = ctx.new_page()
                 try:
                     try:
-                        page.goto("https://doi.org/" + doi, wait_until="domcontentloaded", timeout=60000)
+                        page.goto("https://doi.org/" + source_doi, wait_until="domcontentloaded", timeout=60000)
                     except Exception:
                         pass
                     # aguarda o Cloudflare liberar sozinho (navegador genuíno)
@@ -1983,9 +2154,9 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
                         if not _looks_blocked(page):
                             break
                         time.sleep(2)
-                    ok = _assisted_fetch_pdf(ctx, page, doi, pdf_path, skip_validation)
+                    ok = _assisted_fetch_pdf(ctx, page, source_doi, pdf_path, skip_validation)
                     if not ok and assisted:
-                        ok = _hitl_manual_download(ctx, page, doi, pdf_path, skip_validation)
+                        ok = _hitl_manual_download(ctx, page, source_doi, pdf_path, skip_validation)
                     if ok:
                         downloaded.append(doi)
                         logs["downloaded"].append(f"{doi} -> PDF via CDP (Chrome real)")
@@ -1995,6 +2166,7 @@ def batch_download_cdp(entries, pdf_dir, logs, skip_validation=False, port=0, as
                         print(f"  ✗ {doi}")
                 finally:
                     page.close()
+
     finally:
         proc.terminate()
         try:
