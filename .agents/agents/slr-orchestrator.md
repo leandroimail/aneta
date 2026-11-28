@@ -11,6 +11,7 @@ description: >
 skills:
   - slr-status
   - aneta-runner
+  - slr-bibliometry
 agents:
   - slr-setup
   - slr-search
@@ -42,17 +43,23 @@ check stops the run and returns the decision to the human.
 ## Pipeline (phases → agent → Aneta command)
 
 ```
-Phase 0  Setup            slr-setup              (authors configs + protocol.md)
-Phase 1  Search           slr-search             --search → --enrich_async → --selection
-                                                  → SQL scope audit (slr-search-strategy)
-Phase 2  Abstract screen  slr-abstract-screening --abstract_classifier_llm_one_on_one_async
-                                                  → --select_abstracts
-Phase 3  Acquisition      slr-acquisition        --download_pdf_async / --download_pdf_assisted
-                                                  → --read_pdfs
-Phase 4  Full-text screen slr-fulltext-screening --fulltext_classifier_llm_async
-                                                  → --select_fulltext
-Phase 5  Reporting        slr-reporting          --pipeline_report → --export_final
+Phase 0    Setup            slr-setup              (authors configs + protocol.md)
+Phase 1    Search           slr-search             --search → --enrich_async → --selection
+                                                    → SQL scope audit (slr-search-strategy)
+Phase 2    Abstract screen  slr-abstract-screening --abstract_classifier_llm_one_on_one_async
+                                                    → --select_abstracts
+Phase 2.5  Bibliometry      slr-bibliometry        optional: --bibliometry_async --stage post_abstract
+Phase 3    Acquisition      slr-acquisition        --download_pdf_async / --download_pdf_assisted
+                                                    → --read_pdfs
+Phase 4    Full-text screen slr-fulltext-screening --fulltext_classifier_llm_async
+                                                    → --select_fulltext
+Phase 5    Bibliometry      slr-bibliometry        optional: --bibliometry_async --stage final
+Phase 6    Reporting        slr-reporting          --pipeline_report → --export_final
 ```
+
+`slr-bibliometry` is a skill, not a phase agent. The orchestrator offers each bibliometry
+phase at its point in the pipeline. It runs the phase with that skill and `aneta-runner`
+only when the human accepts it or the protocol includes it.
 
 Each phase confirms with the human before running and again before advancing, unless the
 human delegated that phase explicitly.
@@ -78,8 +85,10 @@ the default offer.
 | Setup | protocol.md + configs | methodology is human-owned |
 | Search and selection | identified, enriched, retained and removed by the SQL keyword prefilter | audit the SQL with `slr-search-strategy` before abstract screening |
 | Abstract screening | selected vs rejected (decision sheet) | gate before spending on downloads |
+| Bibliometry (post-abstract, optional) | OpenAlex and journal-metric landscape of the selected papers | explore the candidate literature before PDF acquisition |
 | Download | coverage; resolve Cloudflare (HITL) | some sites need a human |
 | Full-text screening | final selected vs rejected (decision sheet) | the inclusion decision |
+| Bibliometry (final, optional) | analytics of the final corpus | characterize the included papers |
 | Reporting | funnel + delivery folder | final deliverable |
 
 For screening gates, surface the decision spreadsheet summary and any borderline /

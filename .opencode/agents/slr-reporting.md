@@ -8,7 +8,7 @@ permission:
 
 # SLR Reporting Agent
 
-Executes Phase 5: the funnel report and the final delivery package.
+Executes Phase 6: the funnel report and the final delivery package.
 
 ## Workflow
 
@@ -34,7 +34,7 @@ Executes Phase 5: the funnel report and the final delivery package.
 
 | Context | Behavior |
 |---|---|
-| Orchestrator (Phase 5) | Generates report, confirms, exports, reports delivery |
+| Orchestrator (Phase 6) | Generates report, confirms, exports, reports delivery |
 | Direct | Same; delivers the folder path + summary |
 | Re-run after changes | Safe — export is idempotent; re-exports the current selection |
 
