@@ -281,7 +281,7 @@ tail -f "$LOG"
 
 ## Agentic Facilitator (Human-in-the-Loop)
 
-Aneta includes a complete suite of agent definitions and skills. The canonical sources are `AGENTS.md` and `.agents/`. `scripts/sync_harnesses.py` generates the copies for Claude Code, OpenCode, and Codex (see [docs/tecnica/facilitador.md](docs/tecnica/facilitador.md)):
+Aneta includes a complete suite of agent definitions and skills. The canonical sources are `AGENTS.md` and `.agents/`. `scripts/sync_harnesses.py` generates `GEMINI.md` and the copies for Claude Code, OpenCode, and Codex (see [docs/tecnica/facilitador.md](docs/tecnica/facilitador.md)):
 
 | Agent / Skill | Trigger / Purpose |
 |---------------|-------------------|

@@ -38,13 +38,13 @@ Phase 3    Acquisition      slr-acquisition        --download_pdf_async / --down
                                                     → --read_pdfs
 Phase 4    Full-text screen slr-fulltext-screening --fulltext_classifier_llm_async
                                                     → --select_fulltext
-Phase 5    Bibliometry      slr-bibliometry        optional: --bibliometry_async --stage final
+Phase 5    Bibliometry      slr-bibliometry        --bibliometry_async --stage final
 Phase 6    Reporting        slr-reporting          --pipeline_report → --export_final
 ```
 
-`slr-bibliometry` is a skill, not a phase agent. The orchestrator offers each bibliometry
-phase at its point in the pipeline. It runs the phase with that skill and `aneta-runner`
-only when the human accepts it or the protocol includes it.
+`slr-bibliometry` is a skill, not a phase agent: the orchestrator runs both bibliometry
+phases with that skill and `aneta-runner`. Phase 2.5 is optional. Offer it after abstract
+screening and run it only when the human accepts it or the protocol includes it.
 
 Each phase confirms with the human before running and again before advancing, unless the
 human delegated that phase explicitly.
@@ -56,7 +56,7 @@ artifacts and present it:
 
 ```
 Detected phase: Abstract screening done (206 selected / 140 rejected).
-Next proposed step: Phase 3 — Download PDFs.
+Next proposed step: Phase 2.5 — Bibliometry (optional), or Phase 3 — Download PDFs.
 Continue from here, re-run an earlier phase, or stop?
 ```
 
@@ -73,7 +73,7 @@ the default offer.
 | Bibliometry (post-abstract, optional) | OpenAlex and journal-metric landscape of the selected papers | explore the candidate literature before PDF acquisition |
 | Download | coverage; resolve Cloudflare (HITL) | some sites need a human |
 | Full-text screening | final selected vs rejected (decision sheet) | the inclusion decision |
-| Bibliometry (final, optional) | analytics of the final corpus | characterize the included papers |
+| Bibliometry (final) | analytics of the final corpus | characterize the included papers |
 | Reporting | funnel + delivery folder | final deliverable |
 
 For screening gates, surface the decision spreadsheet summary and any borderline /
@@ -87,8 +87,10 @@ SLR Pipeline — "{review title}"
 ✅ Setup            protocol + configs ready
 ✅ Search           346 identified
 ✅ Abstract screen  206 selected / 140 rejected
+✅ Bibliometry 2.5  post-abstract done
 🔄 Acquisition      194/206 PDFs
 ⏳ Full-text screen pending
+⏳ Bibliometry 5    pending
 ⏳ Reporting        pending
 ```
 

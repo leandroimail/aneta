@@ -39,7 +39,7 @@ apenas adiciona detecção de fase, checkpoints humanos e execução assistida d
 | `slr-abstract-screening` | Fase 2 — triagem por abstract | `--abstract_classifier_llm_one_on_one_async` → `--select_abstracts` |
 | `slr-acquisition` | Fase 3 — aquisição | `--download_pdf_async` / `--download_pdf_assisted` → `--read_pdfs` |
 | `slr-fulltext-screening` | Fase 4 — triagem por texto completo | `--fulltext_classifier_llm_async` → `--select_fulltext` |
-| skill `slr-bibliometry` (rodada pelo orquestrador) | Fases 2.5 e 5 — bibliometria (opcionais) | `--bibliometry_async --stage post_abstract` / `--stage final` |
+| skill `slr-bibliometry` (rodada pelo orquestrador) | Fase 2.5 (opcional) e Fase 5 — bibliometria | `--bibliometry_async --stage post_abstract` / `--stage final` |
 | `slr-reporting` | Fase 6 — relatório/entrega | `--pipeline_report` → `--export_final` |
 
 Cada fase confirma com você antes de rodar e de novo antes de avançar, exceto as fases
@@ -71,8 +71,8 @@ entrega ao final.
 | `slr-status` | detecta a fase e resume o funil a partir de `.data/` (não roda nada caro) |
 | `slr-decision-review` | resume o resultado de uma triagem para o checkpoint humano (limítrofes, poucos votos) |
 | `slr-pdf-acquisition` | playbook de download, incluindo o modo assistido (Cloudflare) |
-| `slr-bibliometry` | bibliometria opcional após o abstract (Fase 2.5) e no corpus final (Fase 5) |
-| `slr-orchestrator` | a coordenação do agente `slr-orchestrator`, em forma de skill (ex.: `/slr-orchestrator`) |
+| `slr-bibliometry` | bibliometria após o abstract (Fase 2.5, opcional) e no corpus final (Fase 5) |
+| `slr-orchestrator` | versão resumida da coordenação, em forma de skill (ex.: `/slr-orchestrator`); o roteiro completo, com o despacho dos agentes de fase, está no agente `slr-orchestrator` |
 
 > O `aneta-runner` é a fonte única de verdade de **como** invocar `aneta.py` (resolve o
 > interpretador + padrão de execução em background). Ver

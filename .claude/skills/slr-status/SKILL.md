@@ -53,15 +53,19 @@ Map artifact existence to the furthest completed phase. Read paths from `.conf`
 | `.data/OUTPUTS/select_bibs.bib` | Search + enrichment + metadata selection |
 | `.data/OUTPUTS/raw_responses/<llm>/response_*` | Abstract classification (LLM) |
 | `.data/OUTPUTS/processed_responses/relevant_papers.json` | Abstract filter done |
+| `.data/OUTPUTS/openalex_metadata_post_abstract.json` or `.data/OUTPUTS/BIBLIOMETRY/post_abstract/` | Post-abstract bibliometry done (Phase 2.5, optional) |
 | `.data/PDFs/*.pdf` | PDF download |
 | `.data/PDFs/markdowns/*.md` | PDF reading (docling) |
 | `.data/OUTPUTS/raw_responses_fulltext/<llm>/response_*` | Full-text classification |
 | `.data/OUTPUTS/processed_responses/final_papers.json` | Final filter done |
-| `.data/OUTPUTS/openalex_metadata.json` ou `.data/BIBLIOMETRY/` | Bibliometria executada |
+| `.data/OUTPUTS/openalex_metadata_final.json` or `.data/OUTPUTS/BIBLIOMETRY/final/` | Final bibliometry done (Phase 5) |
 | `.data/OUTPUTS/final_results/` | Export done |
 
-The **next** step is the first phase whose artifact is missing. Report the detected phase
-and ask the human whether to continue from there or re-run an earlier phase.
+The **next** step is the first phase whose artifact is missing. Phase 2.5 is optional: when
+its artifact is missing, offer it together with the next phase instead of reporting it as
+pending. Do not use `.data/OUTPUTS/openalex_metadata.json` as a signal, because both stages
+write it. Report the detected phase and ask the human whether to continue from there or
+re-run an earlier phase.
 
 ### 3. Summarize for a checkpoint
 
