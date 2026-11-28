@@ -63,6 +63,9 @@ line-buffered, but this also covers child processes and any pre-flush output):
 PYTHONUNBUFFERED=1 "$PY" aneta.py --selection
 ```
 
+Each call runs **one** command: the command options are mutually exclusive. Only the
+modifiers `--llm`, `--stage`, and `--bib` combine with a command (see below).
+
 ### Long runs (screening, download) — run in the background
 
 Screening and download take minutes to ~1 hour. Run them detached with a timestamped log
@@ -82,19 +85,43 @@ safely**: re-running the same classifier skips already-answered papers (DOI-awar
 
 | Phase | Command | Notes |
 |---|---|---|
-| Search | `--search` | reads `config/search_config.yaml` |
-| Enrichment | `--enrich_async` | metadata via APIs |
-| Metadata selection | `--selection` | → `select_bibs.bib` |
+| Search | `--search` | reads `config/search_config.yaml`; writes raw `.bib` files to `.data/.bibs/<base>/` |
+| Enrichment | `--enrich_async` | **required before `--selection`**: fills DOI, abstract, keywords, and JCR/Scimago in the `.data/.bibs/` files in place. Each part runs only when its `enrich_*` key in `config/general_config.yaml` is `true`; with every key `false` the command does nothing and reports nothing (see `slr-project-config`) |
+| Metadata selection | `--selection` | SQL scope filter + word lists + dedup → `select_bibs.bib` |
 | Abstract screening | `--abstract_classifier_llm_one_on_one_async` | multi-LLM, long, background |
-| Abstract select | `--select_abstracts` | consolidate + filter → relevant/unrelevant |
-| Download PDFs | `--download_pdf_async` | concurrent; `--download_pdf_assisted` for HITL |
-| Read PDFs | `--read_pdfs` | docling (heavy, optional dep) |
+| Abstract select | `--select_abstracts` | `--process_responses` then `--filter_relevant_papers` → relevant/unrelevant |
+| Bibliometry (optional) | `--bibliometry_async --stage post_abstract` | Phase 2.5; see `slr-bibliometry` |
+| Download PDFs | `--download_pdf_async` | concurrent (`DOWNLOAD_MAX_CONCURRENT`, default 8); downloads the papers in `BIB_FILE_DOWNLOAD_PDF`; `--download_pdf_assisted` for HITL |
+| Read PDFs | `--read_pdfs` | recommended, not required: docling markdown with tables (heavy optional dep). Without it, full-text screening extracts the text with PyMuPDF |
 | Full-text screening | `--fulltext_classifier_llm_async` | multi-LLM, long, background |
-| Full-text select | `--select_fulltext` | consolidate + final filter |
+| Full-text select | `--select_fulltext` | `--process_responses_fulltext` then `--filter_final_papers` |
+| Bibliometry | `--bibliometry_async --stage final` | Phase 5; see `slr-bibliometry` |
 | Report | `--pipeline_report` | funnel md/csv/json |
 | Export | `--export_final` | delivery folder with PDFs + bib + reports |
 
-Select a subset of LLMs with `--llm <id_or_model>` (e.g. only one model for a cheap smoke test).
+### Modifiers
+
+| Modifier | Applies to | Effect |
+|---|---|---|
+| `--llm <name>` | the four classifier commands (abstract and full text) | Runs only the clients whose id, name, or model matches the value (one value per call). Use it for a cheap smoke test or to fill the votes of one provider that failed. Without it, every client of `LLM_CLIENTS_ABSTRACT` or `LLM_CLIENTS_FULL_TEXT` runs |
+| `--stage post_abstract\|final\|both` | `--bibliometry_async`, `--bibliometry` | Selects the corpus. Without it, `bibliometry_stage` in `config/general_config.yaml` decides |
+| `--bib <path>` | `--bibliometry_async`, `--bibliometry` | Runs the bibliometry on this BibTeX instead of the stage's default file |
+
+### Step commands, variants, and legacy commands (not in the standard flow)
+
+| Command | What it does | Use |
+|---|---|---|
+| `--process_responses` / `--filter_relevant_papers` | The two steps of `--select_abstracts` | Re-run only the filter after a clause change |
+| `--process_responses_fulltext` / `--filter_final_papers` | The two steps of `--select_fulltext` | Re-run only the final filter after a clause change |
+| `--download_pdf` | Same cascade as `--download_pdf_async`; concurrency from `DOWNLOAD_MAX_CONCURRENT` (default 1 = sequential) | A publisher that limits parallel requests |
+| `--download_pdf_fast` | `--download_pdf` without PDF validation | Quick grab of open-access PDFs that you check later (see `slr-pdf-acquisition`) |
+| `--bibliometry` | Calls the same function as `--bibliometry_async` | Alias |
+| `--fulltext_classifier_llm` | Calls the same function as `--fulltext_classifier_llm_async` | Alias |
+| `--enrich` | Older sequential enrichment, same `enrich_*` keys | Prefer `--enrich_async` |
+| `--abstract_classifier_llm_one_on_one` | Sequential version of the abstract classifier; skips pi-fast clients | Prefer the async command |
+| `--abstract_classifier_llm` | Batch mode: all abstracts in one prompt per LLM, results in `.data/OUTPUTS/` without votes; skips pi-fast clients | Do not use for screening: `--select_abstracts` does not read its output |
+| `--bibtex_to_json` | Converts `BIB_FILE` to `.data/OUTPUTS/select_bibs.json` | Utility; the classifier already writes this file |
+| `--deprecated_abstract` | Abstract scraping for ACM/Springer exports | Deprecated; runs only with `RUN_DEPRECATED_JOBS=1` |
 
 ## Notes & gotchas
 

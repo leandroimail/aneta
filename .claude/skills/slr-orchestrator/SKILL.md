@@ -51,6 +51,10 @@ Phase 5    Bibliometry      slr-bibliometry        (parameterized final: --bibli
 Phase 6    Reporting        slr-reporting          --pipeline_report → --export_final
 ```
 
+Enrichment is a required step of Phase 1: `--selection` filters on the abstracts and
+keywords that `--enrich_async` fills. `aneta-runner` lists every `aneta.py` option,
+including the modifiers (`--llm`, `--stage`, `--bib`) and the variant and legacy commands.
+
 Use Aneta for every configured phase, with the review's frozen protocol and filter files.
 When the comparison protocol starts from historical search exports, document their origin.
 At resume, verify existing artifacts and hashes before accepting a phase as completed.

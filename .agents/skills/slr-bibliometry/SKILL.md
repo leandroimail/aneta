@@ -32,6 +32,7 @@ The execution timing and options are configured in `config/general_config.yaml`:
 
 ```yaml
 ######################## Bibliometry options ########################
+# Not read by aneta.py: the bibliometry runs when you run the command.
 enable_bibliometry: true
 # Execution stage:
 #   - "final": runs on papers selected after full-text screening (final_papers.bib)
@@ -65,13 +66,33 @@ PYTHONUNBUFFERED=1 "$PY" aneta.py --bibliometry_async --stage final
 PYTHONUNBUFFERED=1 "$PY" aneta.py --bibliometry_async --stage post_abstract
 ```
 
+### Both Stages in One Run
+Runs `post_abstract` and then `final`, for a comparison of the two corpora:
+```bash
+PYTHONUNBUFFERED=1 "$PY" aneta.py --bibliometry_async --stage both
+```
+
+### Custom BibTeX
+`--bib` replaces the stage's default input file (`relevant_abstract_papers.bib` or
+`final_papers.bib`). The outputs still go to the folders of the chosen stage and replace
+that stage's earlier outputs:
+```bash
+PYTHONUNBUFFERED=1 "$PY" aneta.py --bibliometry_async --stage final --bib CAMINHO_DO_BIBTEX
+```
+
+Without `--stage`, the command uses `bibliometry_stage` from `config/general_config.yaml`.
+`--bibliometry` is an alias of `--bibliometry_async` and accepts the same modifiers.
+The pipeline report (`--pipeline_report`) does not record bibliometry runs; `slr-status`
+detects them from the artifacts below.
+
 ---
 
 ## 4. Generated Artifacts
 
 | Artifact | Location | Purpose |
 | :--- | :--- | :--- |
-| `openalex_metadata.json` | `.data/OUTPUTS/` | Enriched OpenAlex records (citations, concepts, institutions, co-authors). |
+| `openalex_metadata_<stage>.json` | `.data/OUTPUTS/` | Enriched OpenAlex records (citations, concepts, institutions, co-authors) of one stage. |
+| `openalex_metadata.json` | `.data/OUTPUTS/` | Copy of the records of the most recent run, whatever its stage. |
 | Bibliometrix-compatible outputs | `.data/OUTPUTS/BIBLIOMETRY/<stage>/` | Collaboration networks, thematic maps, citation analyses, XLSX, RDS and interactive HTML. |
 | Python Charts & Tables | `.data/OUTPUTS/BIBLIOMETRY/` | Publication trends by year, citation distributions, top authors and venues. |
 | Export Package | `.data/OUTPUTS/final_results/bibliometry/` | Automatically copied into the final delivery bundle by `--export_final`. |

@@ -50,7 +50,9 @@ Map artifact existence to the furthest completed phase. Read paths from `.conf`
 | Artifact present | Phase reached |
 |---|---|
 | `config/research_questions.yaml` + `config/search_config.yaml` | Setup done (protocol authored) |
-| `.data/OUTPUTS/select_bibs.bib` | Search + enrichment + metadata selection |
+| `.data/.bibs/<base>/*.bib` | Search |
+| A `"stage": "enriquecimento"` line in `.data/OUTPUTS/pipeline_log.jsonl` after the last `"stage": "busca"` line (rules below) | Enrichment |
+| `.data/OUTPUTS/select_bibs.bib` | Metadata selection |
 | `.data/OUTPUTS/raw_responses/<llm>/response_*` | Abstract classification (LLM) |
 | `.data/OUTPUTS/processed_responses/relevant_papers.json` | Abstract filter done |
 | `.data/OUTPUTS/openalex_metadata_post_abstract.json` or `.data/OUTPUTS/BIBLIOMETRY/post_abstract/` | Post-abstract bibliometry done (Phase 2.5, optional) |
@@ -66,6 +68,26 @@ its artifact is missing, offer it together with the next phase instead of report
 pending. Do not use `.data/OUTPUTS/openalex_metadata.json` as a signal, because both stages
 write it. Report the detected phase and ask the human whether to continue from there or
 re-run an earlier phase.
+
+Enrichment has no artifact of its own, because it rewrites the `.bib` files of the search in
+place. `--search`, `--enrich_async`, and `--selection` each append a line to
+`pipeline_log.jsonl` when they finish (stages `busca`, `enriquecimento`,
+`selecao_metadados`). Use the log in two cases:
+
+- The search `.bib` files exist and `select_bibs.bib` is missing. If the log has no
+  `enriquecimento` line after the last `busca` line, the next step is `--enrich_async`, not
+  a new search.
+- The log has a `busca` line and, after it, a `selecao_metadados` line with no
+  `enriquecimento` line between them. The selection ran on a corpus that was not enriched:
+  report it and ask the human whether to re-run `--enrich_async` and `--selection`.
+
+When the log has no `busca` line (the search ran before the log existed), `select_bibs.bib`
+counts as proof of the whole Phase 1; do not report enrichment as pending. Do not use the
+`enriquecimento` metrics in `pipeline_metrics.json` as a signal: the report counts them from
+`select_bibs.bib`, the output of the selection, so they do not show whether enrichment ran.
+
+Bibliometry runs do not appear in `pipeline_metrics.json` or `pipeline_log.jsonl`; detect
+them from their artifacts (rows above).
 
 ### 3. Summarize for a checkpoint
 

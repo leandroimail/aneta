@@ -26,6 +26,13 @@ by the acquisition agent; the human only steps in where a site demands it.
 - After abstract screening, to download the PDFs of the selected papers.
 - When downloads fail, coverage is low, or a publisher blocks automation (Cloudflare).
 
+## Before downloading
+
+- The download reads the papers in `BIB_FILE_DOWNLOAD_PDF` (`.conf`). Confirm it points to
+  `OUTPUTS/relevant_abstract_papers.bib`, the papers approved by abstract screening.
+- Check the cascade switches in `config/general_config.yaml` (table below). A switch set
+  to `false` skips its step and the run still ends normally.
+
 ## The download cascade (`--download_pdf_async`)
 
 One concurrent command tries, per paper, several strategies in order and stops at the first
@@ -49,9 +56,25 @@ PYTHONUNBUFFERED=1 "$PY" aneta.py --download_pdf_async > "$LOG" 2>&1 &
 
 Downloads **resume**: re-running only fetches the still-missing PDFs.
 
-> Variant `--download_pdf_fast`: same cascade but skips PDF validation (faster,
-> riskier). Prefer the default for a review; use the fast lane only to grab obvious
-> open-access PDFs you will re-check later.
+### Cascade switches (`config/general_config.yaml`)
+
+| Key | Default | Step |
+|---|---|---|
+| `enable_playwright_download` | `true` | browser step (real Chrome over CDP; headless Playwright when Chrome is missing) |
+| `enable_search_link_file_by_google_scholars` | `false` | Google Scholar link search, after the browser step |
+| `enable_PyPaperBot_download` | `true` | PyPaperBot, the last strategy |
+| `enable_save_md_to_lost_papers` | `true` | saves the HTML/XML version as Markdown for papers still without a PDF |
+
+Turn a strategy off only when the institution does not permit it (for example, PyPaperBot),
+and record that decision with the coverage numbers.
+
+### Variants
+
+- `--download_pdf`: the same cascade with concurrency from `DOWNLOAD_MAX_CONCURRENT`
+  (default 1, sequential). Use it when a publisher limits parallel requests.
+- `--download_pdf_fast`: `--download_pdf` without PDF validation. It is not faster than
+  `--download_pdf_async` unless you set `DOWNLOAD_MAX_CONCURRENT`. Prefer the default for a
+  review; use it only to grab obvious open-access PDFs you will re-check later.
 
 ## Assisted mode (human-in-the-loop) — `--download_pdf_assisted`
 

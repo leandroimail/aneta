@@ -44,6 +44,7 @@ Fase 6: Entrega        (--pipeline_report → --export_final)
 - `slr-search-strategy`: Autoria de strings de busca DSL e filtros SQL DuckDB.
 - `slr-inclusion-criteria`: Autoria e tuning de cláusulas SQL de votação.
 - `slr-llm-config`: Configuração de painéis de LLMs e credenciais.
+- `slr-project-config`: Configuração do `.conf` e das chaves de `config/general_config.yaml` (partes do enriquecimento e etapas do download).
 - `slr-pdf-acquisition`: Playbook de aquisição de PDFs e tratamento de bloqueios.
 - `slr-decision-review`: Resumo de decisões e identificação de artigos limítrofes.
 - `slr-bibliometry`: Análise bibliométrica parametrizada (OpenAlex, redes de co-autoria e Bibliometrix R).

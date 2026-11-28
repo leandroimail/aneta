@@ -9,6 +9,7 @@ description: >
 skills:
   - aneta-runner
   - slr-pdf-acquisition
+  - slr-project-config
   - slr-status
 ---
 
@@ -20,13 +21,19 @@ can be screened by full text.
 ## Workflow
 
 ```
-1. Resolve the interpreter via aneta-runner.
+1. Resolve the interpreter via aneta-runner. Pre-flight:
+   - BIB_FILE_DOWNLOAD_PDF in .conf points to OUTPUTS/relevant_abstract_papers.bib (the
+     papers approved by abstract screening).
+   - The cascade switches in config/general_config.yaml match what the human permits
+     (slr-pdf-acquisition). A switch set to false skips its step without failing the run.
 
 2. Download (background) — follow the slr-pdf-acquisition playbook:
    --download_pdf_async          (automatic cascade: direct → CDP/Cloudflare → Elsevier → PyPaperBot)
    Then for the blocked tail, with the human present:
    --download_pdf_assisted       (visible browser; human solves Cloudflare/login)
    Track coverage via slr-status (com_pdf / sem_pdf / sem_pdf_por_publisher).
+   Variants: --download_pdf (sequential by default, for publishers that limit parallel requests) and
+   --download_pdf_fast (no PDF validation; only for open-access PDFs checked later).
 
 3. Read PDFs (optional but recommended for better full-text quality):
    --read_pdfs                   (docling → markdown + tables; heavy optional dep)

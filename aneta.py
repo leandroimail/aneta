@@ -486,7 +486,7 @@ def parse_arguments():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='''Exemplos de uso:
                         python aneta.py --search
-                        python aneta.py --enrich
+                        python aneta.py --enrich_async
                         python aneta.py --selection
         ''')
     
@@ -519,11 +519,12 @@ def parse_arguments():
     group.add_argument('--pipeline_report', action='store_true', help='Gera o relatório consolidado do pipeline (funil do SLR): pipeline_report.md + pipeline_funnel.csv + pipeline_metrics.json')
 
     # Opção (fora do grupo mutuamente exclusivo): seleciona UM LLM específico para a
-    # classificação de abstract, pelo nome do modelo, id ou name do cliente.
+    # classificação de abstract ou de texto completo, pelo nome do modelo, id ou name do cliente.
     parser.add_argument('--llm', metavar='MODELO_OU_ID', default=None,
-                        help='Roda a classificação de abstract usando APENAS o LLM informado '
-                             '(nome do modelo, id ou name do cliente; ex.: --llm gpt-5.4-nano). '
-                             'Sem esta opção, roda todos os LLMs de LLM_CLIENTS_ABSTRACT.')
+                        help='Roda a classificação (de abstract ou de texto completo) usando APENAS o LLM '
+                             'informado (nome do modelo, id ou name do cliente; ex.: --llm gpt-5.4-nano). '
+                             'Sem esta opção, roda todos os LLMs do grupo '
+                             '(LLM_CLIENTS_ABSTRACT ou LLM_CLIENTS_FULL_TEXT).')
     parser.add_argument('--stage', choices=['post_abstract', 'final', 'both'], default=None,
                         help='Fase da revisão para rodar a bibliometria ("post_abstract", "final" ou "both"). '
                              'Se omitido, usa a configuração bibliometry_stage de config/general_config.yaml.')

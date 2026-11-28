@@ -10,7 +10,12 @@ final filter. This produces the **final included set**, so the human reviews it.
 ## Workflow
 
 ```
-1. Resolve the interpreter via aneta-runner.
+1. Resolve the interpreter via aneta-runner. Pre-flight (slr-llm-config, slr-inclusion-criteria):
+   - validate_llm_groups.py FULL_TEXT: every client resolves; note the panel size N.
+   - validate_filter.py config/filter_accept_results_llm_fulltext.yaml --panel-size N
+     passes. A guard that needs more votes than N selects no paper.
+   - If the validator lists vote folders of LLMs outside the panel, the human decides to
+     archive them or keep them before consolidation (they count as votes).
 
 2. Classify by full text (long run -- background + poll):
    --fulltext_classifier_llm_async
@@ -18,6 +23,8 @@ final filter. This produces the **final included set**, so the human reviews it.
      PyMuPDF), strips references/appendix, and votes with the FULL_TEXT panel.
    - Papers without text/PDF are reported as pending (not classified).
    - Resumes safely (DOI-aware skip); flag any provider with fewer responses.
+   - --llm <name> runs only the client whose id, name, or model matches: a cheap smoke
+     test before the full run, or a re-run that fills the votes of one provider that failed.
 
 3. Consolidate + final filter:
    --select_fulltext   -> final_papers.json / final_excluded_papers.json + final_papers.bib
@@ -46,6 +53,7 @@ final filter. This produces the **final included set**, so the human reviews it.
 
 ## Quality criteria
 
+- [ ] The final clause fits the panel size (`validate_filter.py --panel-size N` passes).
 - [ ] Every paper with text classified by the full panel; pending (no-text) papers reported.
 - [ ] Final filter produced final_papers.* + the decision spreadsheet with motivation.
 - [ ] Final decision summary presented and confirmed by the human (or recorded under
@@ -55,5 +63,6 @@ final filter. This produces the **final included set**, so the human reviews it.
 - aneta-runner
 - slr-decision-review
 - slr-inclusion-criteria
+- slr-llm-config
 - slr-status
 """

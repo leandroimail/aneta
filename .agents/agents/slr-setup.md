@@ -27,8 +27,8 @@ methodology — every skill proposes a draft and the human reviews, edits, and a
 
 Deliver a complete, validated, human-approved configuration so the orchestrator can run
 the pipeline: `config/research_questions.yaml`, `config/search_config.yaml`,
-`config/filter_accept_results_llm*.yaml`, the LLM groups in `config/.env`, `.conf`, and a
-human-readable `protocol.md`.
+`config/filter_accept_results_llm*.yaml`, the LLM groups in `config/.env`, `.conf`,
+`config/general_config.yaml`, and a human-readable `protocol.md`.
 
 ## Workflow
 
@@ -47,9 +47,11 @@ human-readable `protocol.md`.
    b. slr-search-strategy    → config/search_config.yaml
    c. slr-inclusion-criteria → config/filter_accept_results_llm.yaml (+ _fulltext.yaml)
    d. slr-llm-config         → LLM groups in config/.env  (models; keys via env, never echoed)
-   e. slr-project-config     → .conf (paths/params)
+   e. slr-project-config     → .conf (paths/params) + config/general_config.yaml
+                               (enrichment and download switches)
 
 4. Validate everything is present and consistent (run each skill's validator; slr-status).
+   Validate each inclusion clause against its panel size (validate_filter.py --panel-size N).
 
 5. Hand back: report the ready configuration and tell the orchestrator the next step is
    the Search phase.
@@ -74,6 +76,8 @@ human-readable `protocol.md`.
 - [ ] Previous review snapshotted to `.slr-archive/` before any reset (if applicable).
 - [ ] All required config files authored, validated (each validator exit 0), and human-approved.
 - [ ] `protocol.md` written and consistent with `research_questions.yaml`.
+- [ ] Enrichment switches on in `config/general_config.yaml`; each inclusion clause fits its
+      panel size.
 - [ ] Base API keys for every enabled database exist in `config/.env`
       (`IEEE_API_KEY`, `ELSEVIER_API_KEY`, `SPRINGER_API_KEY`, `WEB_OF_SCIENCE_KEY`;
       arXiv needs none).
