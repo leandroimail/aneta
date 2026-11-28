@@ -60,4 +60,5 @@ final filter. This produces the **final included set**, so the human reviews it.
 
 - [ ] Every paper with text classified by the full panel; pending (no-text) papers reported.
 - [ ] Final filter produced final_papers.* + the decision spreadsheet with motivation.
-- [ ] Final decision summary presented and confirmed by the human.
+- [ ] Final decision summary presented and confirmed by the human (or recorded under
+      explicit delegation).

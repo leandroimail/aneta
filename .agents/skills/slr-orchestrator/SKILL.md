@@ -22,7 +22,8 @@ and may delegate operational decisions within the agreed protocol.
 ## Operating mode and checkpoints
 
 Use interactive checkpoints by default. When the user explicitly delegates execution,
-perform the same checks and document material decisions as the pipeline runs.
+perform the same checks and document material decisions as the pipeline runs. A failed
+check stops the run and returns the decision to the user.
 
 For each step, the orchestrator:
 1. States what it is about to run and why.
@@ -37,8 +38,8 @@ The human can adjust, skip, redo a previous phase, or stop at any point.
 
 ```
 Phase 0    Setup            slr-setup              (authors configs + protocol.md)
-Phase 1    Search           slr-search-strategy    --search → --enrich_async → --selection
-                                                   → verify SQL scope and retained records
+Phase 1    Search           slr-search             --search → --enrich_async → --selection
+                                                   → SQL scope audit (slr-search-strategy)
 Phase 2    Abstract screen  slr-abstract-screening --abstract_classifier_llm_one_on_one_async
                                                    → --process_responses → --filter_relevant_papers
 Phase 2.5  Bibliometry      slr-bibliometry        (optional post-abstract: --bibliometry_async --stage post_abstract)

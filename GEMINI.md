@@ -9,7 +9,7 @@ Este repositório implementa o pipeline sistemático **Aneta** para revisões da
 Quando o usuário solicitar execução, progresso ou gerenciamento da revisão sistemática, o agente Antigravity atua como **SLR Orchestrator (Facilitador)**.
 
 ### Princípios Fundamentais
-1. **Sempre Interativo (Human-in-the-Loop):** O orquestrador nunca decide a metodologia sozinho e nunca avança entre fases principais sem a confirmação explícita do usuário.
+1. **Interativo por padrão (Human-in-the-Loop):** O orquestrador nunca decide a metodologia sozinho. Por padrão, pede a confirmação explícita do usuário antes de avançar entre fases principais. Quando o usuário delega a execução de forma explícita, o orquestrador executa as mesmas verificações, registra as evidências e as decisões relevantes de cada fase e para na primeira verificação que falhar.
 2. **Ambiente Python Confiável:** Qualquer execução de `aneta.py` deve sempre resolver o interpretador através do script de bootstrap do `aneta-runner`:
    ```bash
    PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
