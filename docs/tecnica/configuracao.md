@@ -8,6 +8,10 @@ Aneta lê a configuração de três lugares, com papéis distintos:
 | `config/*.yaml` | sim | **Metodologia da revisão** — perguntas, busca, critérios de inclusão, prompts |
 | `config/.env` | **não** (gitignored) | **Segredos e painéis de LLM** — chaves de API e blocos `LLM_CLIENTS_*` |
 
+> Este documento é o **catálogo** das chaves. Para o **procedimento** completo de criação de
+> uma revisão nova — ordem de autoria, validadores, auditoria de escopo e armadilhas — veja
+> [nova-revisao-configuracao.md](nova-revisao-configuracao.md).
+
 No início de cada execução, `setup_environment()` em `aneta.py` carrega `.conf` e
 `config/.env` e exporta `PROJECT_PATH`. Os YAMLs são lidos pelos módulos que precisam
 deles.
@@ -85,6 +89,18 @@ Formato `CHAVE=valor` (lido como variáveis de ambiente). Principais grupos:
 Estes arquivos são a **metodologia autorada pelo humano**. Cada um tem uma skill de
 autoria dedicada (ver [facilitador.md](facilitador.md)).
 
+### Arquivos de configuração fora de `config/`
+
+| Arquivo | Papel |
+|---|---|
+| `config/Deprecated/DeprecatedConfigPythonFile/Config.py` | Condições `include`/`exclude` e regex do `--selection`. Hoje é no-op. |
+| `config/Deprecated/DeprecatedIncludeExclude/*.txt` | Listas de palavras do `--selection` (hoje vazias). |
+| `ImpactFiles/jcr.csv`, `ImpactFiles/scimago.csv` | Tabelas de fator de impacto. Dado, não configuração — mas o `--selection` **exige** que existam, no cabeçalho canônico JCR. |
+
+> `config/pi_fast.yaml` (dentro de `config/`) só entra em uso se os ids dos clients `pi`
+> forem citados no roster do grupo (`LLM_CLIENTS_<GRUPO>`). Com o roster vazio, o
+> single-LLM legado tem prioridade. Detalhes em [pi-fast.md](pi-fast.md).
+
 ### `research_questions.yaml` — protocolo
 
 Define a pergunta principal, perguntas adicionais/de apoio e os critérios de
@@ -109,8 +125,12 @@ placeholders `{{questions}}`, `{{accepted_criteria}}`, etc.).
 - Download: `enable_playwright_download`, `enable_PyPaperBot_download`,
   `enable_search_link_file_by_google_scholars`, `enable_save_md_to_lost_papers`.
 
-> O arquivo também tem chaves `bibliometry_*` (análise bibliométrica via R), fora do escopo
+> O arquivo também tem chaves `bibliometry_*` (análise bibliométrica), fora do escopo
 > desta documentação.
+
+> **Chave ausente = desligado.** O código lê todas as chaves com `.get(...)` sem default
+> `true` (`EnrichBibtexAsync.py:1078`, `DonwloadPapers.py:1401`). Omita uma chave e a
+> etapa desliga **sem aviso**. Escreva todas explicitamente.
 
 ### `filter_accept_results_llm.yaml` / `…_fulltext.yaml` — cláusula de inclusão
 
@@ -118,18 +138,27 @@ Uma única chave `filter:` com uma expressão SQL `WHERE` sobre as colunas de vo
 consolidados. É **o coração da decisão de inclusão** e está documentada em detalhe em
 [triagem-llm.md](triagem-llm.md).
 
+### `pi_fast.yaml` — clients do harness `pi`
+
+Roster de clients pi (provider, modelo, thinking, concorrência). **Sem chaves** — a
+autenticação é a do CLI `pi` local. Só é usado se os ids forem citados no roster do grupo
+(`LLM_CLIENTS_<GRUPO>`). Detalhes em [pi-fast.md](pi-fast.md).
+
 ### Prompts
 
 | Arquivo | Usado por |
 |---|---|
-| `src/GenerativeAI/abstract_base_prompts.yaml` (e `…_one_on_one.yaml`) | Triagem por abstract |
+| `src/GenerativeAI/abstract_base_prompts_one_on_one.yaml` | Triagem por abstract (modo one-on-one — caminho usado pelo pipeline) |
+| `src/GenerativeAI/abstract_base_prompts.yaml` | Triagem por abstract em lote (modo legado `--abstract_classifier_llm`) |
 | `config/fulltext_base_prompts.yaml` | Triagem por texto completo |
-| `config/aditional_prompts.yaml` | Prompts auxiliares |
 
 Os prompts impõem o **formato de resposta binário** (`yes`/`no` para
 `research_questions`, `accepted_criteria`, `rejection_criteria` e `is_relevant`; em caso
 de dúvida, `no`) e a estrutura JSON de saída. É esse contrato que torna o voto
 consolidável.
+
+> `config/aditional_prompts.yaml` não tem consumidor no runtime. Os demais
+> `*.original.yaml` e `*.json` em `src/GenerativeAI/` também não são lidos.
 
 ---
 
