@@ -49,9 +49,9 @@ PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
 echo "interpreter: $PY"
 ```
 
-Strategy inside the script: try `~/.cache/aneta-run-venv/bin/python`; if missing or failing
+Strategy inside the script: try `~/.cache/aneta-run-venv/bin/python` (POSIX) or `~/.cache/aneta-run-venv/Scripts/python.exe` (Windows); if missing or failing
 an import-check, create the venv and install `requirements.txt` + the known extra deps,
-then re-check. Override the location with `ANETA_VENV=/path` if needed. Exit codes:
+then re-check. Override the location with `ANETA_VENV=/path` if needed, and the interpreter used to create the venv with `ANETA_PYTHON` (Python 3.12.7+, path without spaces). Exit codes:
 `0` ok (path on stdout), `2` dependency install failed, `3` still missing key deps.
 
 ## Run a command
