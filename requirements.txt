@@ -9,7 +9,7 @@
 # padrão em config/general_config.yaml; ambos exigem as deps abaixo instaladas.
 
 # --- Núcleo: bibtex, dados, config ---
-bibtexparser
+bibtexparser<2  # o código usa a API 1.x (bwriter); o uv.lock fixa 1.4.3
 pandas>=2.2.3,<3.0.0    # pandas 3 tem breaking changes; alinhado ao testado no pyproject
 numpy>=1.20.1,<2.0.0    # alinhado ao pyproject (stack pandas 2.x)
 duckdb
