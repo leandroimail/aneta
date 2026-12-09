@@ -113,22 +113,28 @@ chave de API: o loader aceita o client sem `*_API_KEY`. Cada voto roda `claude -
 pasta vazia, sem ferramentas, MCP, settings, skills nem sessão salva. O cliente está em
 `src/GenerativeAI/claude_code_client.py`.
 
+**O modelo é escolha do humano e vive só em `config/.env`.** Não proponha nem troque o
+modelo por conta própria: leia o painel vigente com `validate_llm_groups.py` (imprime id,
+provider e modelo de cada client, sem chaves) e use o que estiver lá.
+
+Formato das variáveis (`<ID>` é o id do roster normalizado, ex.: `meu-claude` → `MEU_CLAUDE`):
+
 ```env
-LLM_CLIENTS_ABSTRACT=claude-opus
-LLM_CLIENTS_FULL_TEXT=claude-opus
-LLM_CLAUDE_OPUS_PROVIDER=claude-code
-LLM_CLAUDE_OPUS_MODEL=claude-opus-5-5          # default do provider
+LLM_CLIENTS_ABSTRACT=<id>
+LLM_CLIENTS_FULL_TEXT=<id>
+LLM_<ID>_PROVIDER=claude-code
+LLM_<ID>_MODEL=<id completo do modelo, definido pelo humano>
 # Opcionais:
-# LLM_CLAUDE_OPUS_EFFORT=medium                # low|medium|high|xhigh|max (default: o do CLI)
-# LLM_CLAUDE_OPUS_MAX_CONCURRENT=4             # processos simultâneos (default 4)
-# LLM_CLAUDE_OPUS_TIMEOUT_SECONDS=200          # 5..230 s (default 200)
+# LLM_<ID>_EFFORT=<low|medium|high|xhigh|max>  # default: o do CLI
+# LLM_<ID>_MAX_CONCURRENT=4                     # processos simultâneos (default 4)
+# LLM_<ID>_TIMEOUT_SECONDS=200                  # 5..230 s (default 200)
 ```
 
 O mesmo id pode estar nos dois grupos: os votos ficam em `raw_responses/` e
 `raw_responses_fulltext/`, separados.
 
-- Use o id completo do modelo, não o alias (`opus`): o alias muda de modelo com o tempo,
-  e o modelo entra no nome do arquivo de voto.
+- Use o id completo do modelo, não um alias: o alias muda de modelo com o tempo, e o modelo
+  entra no nome do arquivo de voto.
 - Id, `NAME` e modelo **sem underscore**: o loader descarta o client e avisa, porque o nome do
   arquivo de voto é casado por `response_(\d+)_([^_]+)_([^_]+)_raw\.txt`.
 - Só os comandos assíncronos aceitam o provider (`--abstract_classifier_llm_one_on_one_async`,

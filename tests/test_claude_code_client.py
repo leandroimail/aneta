@@ -52,21 +52,32 @@ def test_loader_claude_code_sem_chave(monkeypatch):
     assert cfg.max_concurrent == 4  # default do provider
 
 
-def test_loader_claude_code_modelo_default_e_concorrencia(monkeypatch):
+def test_loader_claude_code_concorrencia(monkeypatch):
     monkeypatch.setenv("LLM_CLIENTS_FULL_TEXT", "claude-full")
     monkeypatch.setenv("LLM_CLAUDE_FULL_PROVIDER", "claude-code")
+    monkeypatch.setenv("LLM_CLAUDE_FULL_MODEL", "modelo-do-config")
     monkeypatch.setenv("LLM_CLAUDE_FULL_MAX_CONCURRENT", "2")
 
     [cfg] = load_llm_client_configs("FULL_TEXT")
 
-    assert cfg.model_name == "claude-opus-5-5"
+    assert cfg.model_name == "modelo-do-config"
     assert cfg.max_concurrent == 2
     assert cfg.thinking is None
 
 
+def test_loader_claude_code_sem_modelo_no_config_descarta(monkeypatch, capsys):
+    """O modelo vem só do config: sem LLM_<ID>_MODEL, o client é descartado."""
+    monkeypatch.setenv("LLM_CLIENTS_ABSTRACT", "claude-x")
+    monkeypatch.setenv("LLM_CLAUDE_X_PROVIDER", "claude-code")
+
+    assert load_llm_client_configs("ABSTRACT") == []
+    assert "modelo não configurado" in capsys.readouterr().out
+
+
 def test_loader_rejeita_underscore_no_nome(monkeypatch, capsys):
-    monkeypatch.setenv("LLM_CLIENTS_ABSTRACT", "claude_sonnet")
-    monkeypatch.setenv("LLM_CLAUDE_SONNET_PROVIDER", "claude-code")
+    monkeypatch.setenv("LLM_CLIENTS_ABSTRACT", "claude_x")
+    monkeypatch.setenv("LLM_CLAUDE_X_PROVIDER", "claude-code")
+    monkeypatch.setenv("LLM_CLAUDE_X_MODEL", "modelo-do-config")
 
     assert load_llm_client_configs("ABSTRACT") == []
     assert "underscore" in capsys.readouterr().out
