@@ -21,15 +21,14 @@ defaults:
   rate_limit: 30         # req/s — espaçamento mínimo entre chamadas
 
 clients:
-  # Muse Wonder (Meta). Login: `pi` -> `/login meta` (Sign in with Meta; a sessão não
-  # renova sozinha: quando expira, o pi pede novo login).
-  - id: pi-wonder
-    groups: [ABSTRACT, FULL_TEXT]
-    provider: meta
-    model: muse-wonder-1.0
-
-  # DeepSeek V4.1 Flash pelo OpenCode Go. Login: `pi` -> `/login opencode-go` (API key).
-  - id: pi-deepseek
+  # Os dois pelo OpenCode Go. Login: `pi` -> `/login opencode-go`.
+  # Confira os modelos da conta com `pi --list-models`.
+  - id: pi-ember
     groups: [ABSTRACT, FULL_TEXT]
     provider: opencode-go
-    model: deepseek-v4.1-flash
+    model: muse-ember-1.1-free
+
+  - id: pi-savant
+    groups: [ABSTRACT, FULL_TEXT]
+    provider: opencode-go
+    model: subq-savant-1.4-free
