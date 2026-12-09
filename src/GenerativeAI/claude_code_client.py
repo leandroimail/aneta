@@ -61,8 +61,8 @@ class ClaudeCodeClient:
     """Chamadas LLM pelo CLI ``claude -p`` em modo enxuto.
 
     Args:
-        model: id do modelo (ex.: ``claude-sonnet-5-5``). Prefira o id completo a um alias
-            (``sonnet``): o alias muda de modelo com o tempo e o nome vai para o arquivo de voto.
+        model: id do modelo (ex.: ``claude-opus-5-5``). Prefira o id completo a um alias
+            (``opus``): o alias muda de modelo com o tempo e o nome vai para o arquivo de voto.
         effort: nível de esforço do CLI (low|medium|high|xhigh|max); ``None`` = default do CLI.
         timeout_seconds: timeout por chamada, limitado a 5..230 s (o full-text corta em 240 s).
         claude_bin: binário (default: env ``CLAUDE_BIN`` ou ``"claude"``).

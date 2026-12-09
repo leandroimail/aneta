@@ -68,7 +68,7 @@ _DEFAULT_MODELS = {
     "gemini": "gemini-2.0-flash-lite",
     "google": "gemini-2.0-flash-lite",
     "deepseek": "deepseek-chat",
-    "claude-code": "claude-sonnet-5-5",
+    "claude-code": "claude-opus-5-5",
 }
 
 # Provedores que não usam chave de API: a autenticação é a do CLI local.

@@ -59,7 +59,7 @@ def test_loader_claude_code_modelo_default_e_concorrencia(monkeypatch):
 
     [cfg] = load_llm_client_configs("FULL_TEXT")
 
-    assert cfg.model_name == "claude-sonnet-5-5"
+    assert cfg.model_name == "claude-opus-5-5"
     assert cfg.max_concurrent == 2
     assert cfg.thinking is None
 

@@ -114,17 +114,20 @@ pasta vazia, sem ferramentas, MCP, settings, skills nem sessão salva. O cliente
 `src/GenerativeAI/claude_code_client.py`.
 
 ```env
-LLM_CLIENTS_ABSTRACT=claude-opus,claude-sonnet
+LLM_CLIENTS_ABSTRACT=claude-opus
+LLM_CLIENTS_FULL_TEXT=claude-opus
 LLM_CLAUDE_OPUS_PROVIDER=claude-code
-LLM_CLAUDE_OPUS_MODEL=claude-opus-5-5
-LLM_CLAUDE_SONNET_PROVIDER=claude-code
-LLM_CLAUDE_SONNET_MODEL=claude-sonnet-5-5      # default do provider
-LLM_CLAUDE_SONNET_EFFORT=low                   # opcional: low|medium|high|xhigh|max
-LLM_CLAUDE_SONNET_MAX_CONCURRENT=4             # opcional: processos simultâneos (default 4)
-LLM_CLAUDE_SONNET_TIMEOUT_SECONDS=200          # opcional: 5..230 s (default 200)
+LLM_CLAUDE_OPUS_MODEL=claude-opus-5-5          # default do provider
+# Opcionais:
+# LLM_CLAUDE_OPUS_EFFORT=medium                # low|medium|high|xhigh|max (default: o do CLI)
+# LLM_CLAUDE_OPUS_MAX_CONCURRENT=4             # processos simultâneos (default 4)
+# LLM_CLAUDE_OPUS_TIMEOUT_SECONDS=200          # 5..230 s (default 200)
 ```
 
-- Use o id completo do modelo, não o alias (`sonnet`): o alias muda de modelo com o tempo,
+O mesmo id pode estar nos dois grupos: os votos ficam em `raw_responses/` e
+`raw_responses_fulltext/`, separados.
+
+- Use o id completo do modelo, não o alias (`opus`): o alias muda de modelo com o tempo,
   e o modelo entra no nome do arquivo de voto.
 - Id, `NAME` e modelo **sem underscore**: o loader descarta o client e avisa, porque o nome do
   arquivo de voto é casado por `response_(\d+)_([^_]+)_([^_]+)_raw\.txt`.
@@ -136,5 +139,7 @@ LLM_CLAUDE_SONNET_TIMEOUT_SECONDS=200          # opcional: 5..230 s (default 200
 - Os votos consomem o limite do plano. Quando o limite acaba, o CLI devolve erro, o cliente
   levanta exceção e o artigo fica sem arquivo de voto; a reexecução retoma só os que faltam
   (`LLM_OVERWRITE_*=false`).
-- Opus e Sonnet são da mesma família: para a maioria significar algo, combine com
+- Com um único votante (`total_responses` = 1), os filtros de inclusão precisam exigir no
+  máximo 1 voto (`validate_filter.py --panel-size 1`); com `>= 2` ou mais, nada é selecionado.
+- Modelos Claude são da mesma família: para a maioria significar algo, combine com
   provedores independentes.
