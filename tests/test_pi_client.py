@@ -145,3 +145,36 @@ def test_async_timeout_kills_subprocess(fake_pi, tmp_path):
     time.sleep(0.5)
     probe = subprocess.run(["pgrep", "-f", script], capture_output=True, text=True)
     assert probe.stdout.strip() == "", "processo órfão sobreviveu ao timeout async"
+
+
+# --- Caminho Windows (portável: simula o SO via monkeypatch) ---------------------------
+
+def test_windows_kill_usa_taskkill_na_arvore(monkeypatch):
+    from src.GenerativeAI import pi_client
+
+    calls = []
+    monkeypatch.setattr(pi_client, "_IS_WINDOWS", True)
+    monkeypatch.setattr(pi_client.subprocess, "run", lambda argv, **kw: calls.append(argv))
+
+    pi_client._signal_group(None, pi_client._SIGKILL, pid=321)
+
+    assert calls == [["taskkill", "/PID", "321", "/T", "/F"]]
+
+
+def test_windows_sem_getpgid_nao_quebra(monkeypatch):
+    from src.GenerativeAI import pi_client
+
+    monkeypatch.delattr(pi_client.os, "getpgid", raising=False)
+    assert pi_client._pgrp_id(123) is None
+
+
+def test_argv_usa_binario_resolvido(monkeypatch):
+    from src.GenerativeAI import pi_client
+
+    monkeypatch.setattr(pi_client.shutil, "which", lambda b: r"C:\npm\pi.CMD")
+    client = pi_client.PiClient(provider="meta", model="muse-wonder-1.0")
+
+    binary = client.ensure_available()
+
+    assert binary == r"C:\npm\pi.CMD"
+    assert client._argv(binary)[0] == r"C:\npm\pi.CMD"

@@ -28,17 +28,32 @@ from typing import Dict, List, Optional
 
 PI_LEAN_FLAGS = ("-ne", "-ns", "-np", "-nc")
 
+# Windows não tem grupos de processo POSIX (os.getpgid/os.killpg) nem SIGKILL: lá a árvore
+# de processos é morta com `taskkill /T /F`, e o binário é resolvido pelo PATHEXT (pi.cmd).
+_IS_WINDOWS = os.name == "nt"
+_SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
 
 def _pgrp_id(pid: int) -> Optional[int]:
     """pgid do processo, capturado ENQUANTO ele está vivo (evita TOCTOU de pid reusado)."""
+    if not hasattr(os, "getpgid"):
+        return None
     try:
         return os.getpgid(pid)
     except (ProcessLookupError, PermissionError):
         return None
 
 
-def _signal_group(pgid: Optional[int], sig: int) -> None:
-    """Sinaliza o grupo inteiro (CLIs agênticas spawnam helpers)."""
+def _signal_group(pgid: Optional[int], sig: int, pid: Optional[int] = None) -> None:
+    """Sinaliza o grupo inteiro (CLIs agênticas spawnam helpers).
+
+    No Windows, mata a árvore do ``pid`` com ``taskkill /T /F`` (o sinal é ignorado).
+    """
+    if _IS_WINDOWS:
+        if pid is not None:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        return
     if pgid is None:
         return
     try:
@@ -77,17 +92,23 @@ class PiClient:
 
     # ------------------------------------------------------------------ #
 
-    def ensure_available(self) -> None:
-        """Fail-fast: binário do pi presente no PATH?"""
-        if shutil.which(self.pi_bin) is None:
+    def ensure_available(self) -> str:
+        """Fail-fast: devolve o caminho do binário do pi ou levanta se não está no PATH.
+
+        O caminho resolvido é o que vai no argv: no Windows o npm instala ``pi.cmd``, que o
+        CreateProcess não acha pelo nome ``pi``.
+        """
+        path = shutil.which(self.pi_bin)
+        if path is None:
             raise Exception(
                 f"pi: binário '{self.pi_bin}' não encontrado no PATH — "
                 "instale o pi ou ajuste PI_BIN"
             )
+        return path
 
-    def _argv(self) -> List[str]:
+    def _argv(self, binary: Optional[str] = None) -> List[str]:
         return [
-            self.pi_bin,
+            binary or self.pi_bin,
             "-p",
             "--provider", self.provider,
             "--model", self.model,
@@ -116,10 +137,10 @@ class PiClient:
 
     def invoke(self, messages: List[Dict[str, str]]) -> str:
         """Chamada síncrona (usada via to_thread por quem precisa)."""
-        self.ensure_available()
+        binary = self.ensure_available()
         prompt = self._prompt_from_messages(messages)
         process = subprocess.Popen(
-            self._argv(),
+            self._argv(binary),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -131,11 +152,11 @@ class PiClient:
         try:
             stdout, stderr = process.communicate(input=prompt, timeout=self.timeout_seconds)
         except subprocess.TimeoutExpired:
-            _signal_group(pgid, signal.SIGTERM)
+            _signal_group(pgid, signal.SIGTERM, process.pid)
             try:
                 process.communicate(timeout=5)
             except (subprocess.TimeoutExpired, ValueError):
-                _signal_group(pgid, signal.SIGKILL)
+                _signal_group(pgid, _SIGKILL, process.pid)
                 if pgid is None:
                     process.kill()  # defesa: sem pgid, mata ao menos o filho direto
                 try:
@@ -146,7 +167,7 @@ class PiClient:
                 f"pi timeout após {self.timeout_seconds}s — grupo de processos morto"
             )
         except Exception:
-            _signal_group(pgid, signal.SIGKILL)
+            _signal_group(pgid, _SIGKILL, process.pid)
             raise
         return self._check_result(stdout, stderr, getattr(process, "returncode", None), self.timeout_seconds)
 
@@ -154,10 +175,10 @@ class PiClient:
 
     async def async_invoke(self, messages: List[Dict[str, str]]) -> str:
         """Chamada assíncrona CANCELÁVEL (create_subprocess_exec + wait_for)."""
-        self.ensure_available()
+        binary = self.ensure_available()
         prompt = self._prompt_from_messages(messages)
         process = await asyncio.create_subprocess_exec(
-            *self._argv(),
+            *self._argv(binary),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -171,11 +192,11 @@ class PiClient:
                 timeout=self.timeout_seconds,
             )
         except asyncio.TimeoutError:
-            _signal_group(pgid, signal.SIGTERM)
+            _signal_group(pgid, signal.SIGTERM, process.pid)
             try:
                 await asyncio.wait_for(process.wait(), timeout=5)
             except asyncio.TimeoutError:
-                _signal_group(pgid, signal.SIGKILL)
+                _signal_group(pgid, _SIGKILL, process.pid)
                 if pgid is None:
                     process.kill()
                 await process.wait()
@@ -184,7 +205,7 @@ class PiClient:
                 f"pi timeout após {self.timeout_seconds}s — grupo de processos morto (async, {elapsed:.1f}s)"
             )
         except asyncio.CancelledError:
-            _signal_group(pgid, signal.SIGKILL)
+            _signal_group(pgid, _SIGKILL, process.pid)
             raise
         stdout = (stdout_bytes or b"").decode("utf-8", errors="replace")
         stderr = (stderr_bytes or b"").decode("utf-8", errors="replace")
