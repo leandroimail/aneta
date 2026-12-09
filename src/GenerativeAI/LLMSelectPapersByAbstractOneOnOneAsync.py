@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field, field_validator  # Atualizado para usar f
 from src.GenerativeAI.LLMUtils import run_prepare_base_prompt
 from src.GenerativeAI.LLMUtils import run_prepare_base_prompt_list
 from src.GenerativeAI.pi_client import PiClient
+from src.GenerativeAI.claude_code_client import ClaudeCodeClient
 from src.GenerativeAI.multi_llm_config import LLMClientConfig, load_llm_client_configs
 
 # Load environment variables
@@ -664,6 +665,8 @@ def _build_client_from_config(cfg: LLMClientConfig) -> LLMClient:
     - google   -> OpenAIClient via endpoint OpenAI-compatível do Gemini (usa base_url)
     - gemini   -> GeminiClient nativo (google.genai)
     - deepseek -> DeepSeekClient (OpenAI-compatível)
+    - pi       -> PiClient (CLI local `pi`)
+    - claude-code -> ClaudeCodeClient (CLI `claude -p`, assinatura logada; sem chave)
     """
     provider = cfg.provider.lower()
     if provider == "openai":
@@ -680,6 +683,13 @@ def _build_client_from_config(cfg: LLMClientConfig) -> LLMClient:
             provider=cfg.harness_provider or "zai",
             model=cfg.model_name,
             thinking=cfg.thinking or "off",
+            timeout_seconds=cfg.timeout_seconds or 200,
+            name=cfg.name,
+        )
+    if provider == "claude-code":
+        return ClaudeCodeClient(
+            model=cfg.model_name,
+            effort=cfg.thinking,
             timeout_seconds=cfg.timeout_seconds or 200,
             name=cfg.name,
         )

@@ -40,7 +40,7 @@ class LLMClientConfig:
 
     id: str
     name: str
-    provider: str  # openai | gemini | deepseek | pi
+    provider: str  # openai | google | gemini | deepseek | pi | claude-code
     model_name: str
     api_key: str
     base_url: Optional[str] = None
@@ -52,6 +52,7 @@ class LLMClientConfig:
     thinking: Optional[str] = None           # nível de thinking do pi (off|minimal|low|...)
     max_concurrent: Optional[int] = None     # subprocessos simultâneos (clamp 1..16)
     timeout_seconds: Optional[int] = None    # timeout por chamada do subprocesso pi
+    # claude-code reaproveita thinking (= --effort do CLI), max_concurrent e timeout_seconds.
 
 
 # Variáveis legadas de rate-limit por grupo (mantém compatibilidade com nomes atuais).
@@ -67,7 +68,13 @@ _DEFAULT_MODELS = {
     "gemini": "gemini-2.0-flash-lite",
     "google": "gemini-2.0-flash-lite",
     "deepseek": "deepseek-chat",
+    "claude-code": "claude-sonnet-5-5",
 }
+
+# Provedores que não usam chave de API: a autenticação é a do CLI local.
+# - "claude-code": CLI `claude -p` com a assinatura logada (ver claude_code_client.py).
+_KEYLESS_PROVIDERS = {"claude-code": "claude-local"}
+_CLAUDE_CODE_DEFAULT_MAX_CONCURRENT = 4
 
 # Base URLs padrão por provedor.
 # - "google": endpoint OpenAI-compatível do Gemini (usado via cliente OpenAI).
@@ -136,7 +143,7 @@ def _load_client_config_from_env(client_id: str, group: str) -> Optional[LLMClie
         or os.getenv(f"{env_prefix}_MODEL_NAME")
         or _DEFAULT_MODELS.get(provider)
     )
-    api_key = _resolve_api_key(env_prefix)
+    api_key = _resolve_api_key(env_prefix) or _KEYLESS_PROVIDERS.get(provider)
 
     if not api_key:
         print(f"[multi_llm] Ignorando cliente '{client_id}': API key não encontrada.")
@@ -150,10 +157,28 @@ def _load_client_config_from_env(client_id: str, group: str) -> Optional[LLMClie
         rate_limit = _group_rate_limit(group)
 
     base_url = os.getenv(f"{env_prefix}_BASE_URL") or _DEFAULT_BASE_URLS.get(provider)
+    name = os.getenv(f"{env_prefix}_NAME", client_id)
+
+    extra = {}
+    if provider == "claude-code":
+        # name e model entram no nome do arquivo de voto, casado por
+        # response_(\d+)_([^_]+)_([^_]+)_raw.txt (LLMUtilExcel.py): underscore quebra a consolidação.
+        if "_" in name or "_" in model_name:
+            print(f"[multi_llm] Ignorando cliente '{client_id}': name/model com underscore "
+                  f"('{name}', '{model_name}') quebram a consolidação; use hífen.")
+            return None
+        effort = (os.getenv(f"{env_prefix}_EFFORT") or "").strip().lower() or None
+        max_concurrent = _env_float(f"{env_prefix}_MAX_CONCURRENT")
+        timeout = _env_float(f"{env_prefix}_TIMEOUT_SECONDS")
+        extra = {
+            "thinking": effort,
+            "max_concurrent": int(max_concurrent) if max_concurrent else _CLAUDE_CODE_DEFAULT_MAX_CONCURRENT,
+            "timeout_seconds": int(timeout) if timeout else None,
+        }
 
     return LLMClientConfig(
         id=client_id,
-        name=os.getenv(f"{env_prefix}_NAME", client_id),
+        name=name,
         provider=provider,
         model_name=model_name,
         api_key=api_key,
@@ -161,6 +186,7 @@ def _load_client_config_from_env(client_id: str, group: str) -> Optional[LLMClie
         rate_limit=rate_limit,
         overwrite=_env_bool(f"{env_prefix}_OVERWRITE", _env_bool(f"LLM_OVERWRITE_{group.upper()}", False)),
         is_reasoner=_env_bool(f"{env_prefix}_IS_REASONER", _env_bool(f"LLM_IS_REASONER_{group.upper()}", False)),
+        **extra,
     )
 
 

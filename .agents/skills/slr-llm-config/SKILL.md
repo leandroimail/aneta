@@ -45,7 +45,7 @@ consolidated per DOI and turned into a decision by the inclusion clause
 ```env
 LLM_CLIENTS_FULL_TEXT=deepseek_full,google_full,openai_full
 
-LLM_DEEPSEEK_FULL_PROVIDER=deepseek          # openai | google | gemini | deepseek
+LLM_DEEPSEEK_FULL_PROVIDER=deepseek          # openai | google | gemini | deepseek | claude-code
 LLM_DEEPSEEK_FULL_MODEL=deepseek-v4-pro
 LLM_DEEPSEEK_FULL_API_KEY_ENV=DEEPSEEK_API_KEY   # name of the env var with the key
 LLM_DEEPSEEK_FULL_BASE_URL=https://api.deepseek.com
@@ -105,3 +105,36 @@ do provider (openai-codex, opencode-go, zai) em vez de crédito de API.
   `LLM_CLIENTS_ABSTRACT=google-flash,pi-glm`). Com o roster vazio: single-LLM legado
   configurado vence (YAML pi ignorado, com aviso); sem legado, rodam os clients pi.
 - Detalhes: `docs/tecnica/pi-fast.md`.
+
+## Clients claude-code (CLI `claude -p`, assinatura do Claude Code)
+
+O provider `claude-code` vota pelo CLI do Claude Code com o login da assinatura. Não usa
+chave de API: o loader aceita o client sem `*_API_KEY`. Cada voto roda `claude -p` numa
+pasta vazia, sem ferramentas, MCP, settings, skills nem sessão salva. O cliente está em
+`src/GenerativeAI/claude_code_client.py`.
+
+```env
+LLM_CLIENTS_ABSTRACT=claude-opus,claude-sonnet
+LLM_CLAUDE_OPUS_PROVIDER=claude-code
+LLM_CLAUDE_OPUS_MODEL=claude-opus-5-5
+LLM_CLAUDE_SONNET_PROVIDER=claude-code
+LLM_CLAUDE_SONNET_MODEL=claude-sonnet-5-5      # default do provider
+LLM_CLAUDE_SONNET_EFFORT=low                   # opcional: low|medium|high|xhigh|max
+LLM_CLAUDE_SONNET_MAX_CONCURRENT=4             # opcional: processos simultâneos (default 4)
+LLM_CLAUDE_SONNET_TIMEOUT_SECONDS=200          # opcional: 5..230 s (default 200)
+```
+
+- Use o id completo do modelo, não o alias (`sonnet`): o alias muda de modelo com o tempo,
+  e o modelo entra no nome do arquivo de voto.
+- Id, `NAME` e modelo **sem underscore**: o loader descarta o client e avisa, porque o nome do
+  arquivo de voto é casado por `response_(\d+)_([^_]+)_([^_]+)_raw\.txt`.
+- Só os comandos assíncronos aceitam o provider (`--abstract_classifier_llm_one_on_one_async`,
+  `--fulltext_classifier_llm_async`). Os classificadores síncronos recusam `claude-code`.
+- O CLI precisa estar no PATH (`CLAUDE_BIN` muda o binário) e logado. `ANTHROPIC_API_KEY` e
+  `ANTHROPIC_AUTH_TOKEN` são retirados do ambiente do subprocesso, para o voto não ir para a
+  API por acidente.
+- Os votos consomem o limite do plano. Quando o limite acaba, o CLI devolve erro, o cliente
+  levanta exceção e o artigo fica sem arquivo de voto; a reexecução retoma só os que faltam
+  (`LLM_OVERWRITE_*=false`).
+- Opus e Sonnet são da mesma família: para a maioria significar algo, combine com
+  provedores independentes.

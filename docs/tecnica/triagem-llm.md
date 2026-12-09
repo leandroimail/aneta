@@ -39,13 +39,16 @@ Variáveis por cliente (resumo — tabela completa em
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|
-| `LLM_<ID>_PROVIDER` | sim | `openai`, `google`, `gemini` ou `deepseek` |
+| `LLM_<ID>_PROVIDER` | sim | `openai`, `google`, `gemini`, `deepseek` ou `claude-code` (CLI `claude -p`, sem chave) |
 | `LLM_<ID>_MODEL` | sim | nome do modelo |
-| `LLM_<ID>_API_KEY_ENV` *ou* `LLM_<ID>_API_KEY` | sim | nome da var com a chave (indireção) ou chave inline |
+| `LLM_<ID>_API_KEY_ENV` *ou* `LLM_<ID>_API_KEY` | sim (exceto `claude-code`) | nome da var com a chave (indireção) ou chave inline |
 | `LLM_<ID>_RATE_LIMIT` | não | req/s (default: rate-limit do grupo) |
 | `LLM_<ID>_OVERWRITE` | não | reprocessa respostas já salvas |
 | `LLM_<ID>_NAME` | não | nome de exibição / pasta de saída |
 | `LLM_<ID>_ENABLED` | não | `false` desabilita o cliente |
+| `LLM_<ID>_EFFORT` | não | só `claude-code`: `low`…`max` (`--effort` do CLI) |
+| `LLM_<ID>_MAX_CONCURRENT` | não | só `claude-code`: processos simultâneos (default 4) |
+| `LLM_<ID>_TIMEOUT_SECONDS` | não | só `claude-code`: 5..230 s (default 200) |
 
 > Não há voto/consenso embutido no código de classificação. Cada LLM apenas grava sua
 > resposta; o "voto" emerge na consolidação + filtro SQL.

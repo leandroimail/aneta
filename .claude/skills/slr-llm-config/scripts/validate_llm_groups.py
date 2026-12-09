@@ -78,6 +78,10 @@ def main(groups) -> int:
         for c in cfgs:
             if c.provider.lower() == "pi":
                 print(f"  - {c.id}: provider=pi/{c.harness_provider} model={c.model_name} key=local-auth")
+            elif c.provider.lower() == "claude-code":
+                effort = c.thinking or "cli-default"
+                print(f"  - {c.id}: provider=claude-code model={c.model_name} effort={effort} "
+                      f"key=local-auth (claude CLI login)")
             else:
                 print(f"  - {c.id}: provider={c.provider} model={c.model_name} key=present")
 

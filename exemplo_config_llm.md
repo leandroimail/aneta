@@ -46,7 +46,7 @@ em maiúsculas (ex.: `openai-nano` → `LLM_OPENAI_NANO_*`).
 
 | Variável                 | Obrigatória | Descrição |
 |--------------------------|-------------|-----------|
-| `LLM_<ID>_PROVIDER`      | sim         | `openai`, `google`, `gemini` ou `deepseek` |
+| `LLM_<ID>_PROVIDER`      | sim         | `openai`, `google`, `gemini`, `deepseek` ou `claude-code` |
 | `LLM_<ID>_MODEL`         | sim         | nome do modelo |
 | `LLM_<ID>_API_KEY_ENV`   | sim*        | nome da variável que contém a chave (indireção/reuso) |
 | `LLM_<ID>_API_KEY`       | sim*        | alternativa: chave inline (*ao menos uma das duas*) |
@@ -102,6 +102,9 @@ comando o usa ainda.
 
 
 ## Alternativa sem API: clients pi-fast (harness PI)
+
+O provider `claude-code` vota pelo CLI `claude -p` com a assinatura logada, sem chave: ver a seção
+"Clients claude-code" em `.agents/skills/slr-llm-config/SKILL.md`.
 
 Além dos providers de API acima (`openai | google | gemini | deepseek`), os grupos podem incluir
 clients que rodam o **CLI `pi` local** (assim não há chamada de API — a auth é a

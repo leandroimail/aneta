@@ -447,7 +447,7 @@ LLM_OVERWRITE_FULL_TEXT=false
 > inválido e o cliente é descartado.
 
 Variáveis por cliente (`multi_llm_config.py:127-164`):
-`LLM_<ID>_PROVIDER` (`openai` | `gemini` | `google` | `deepseek` | `pi`),
+`LLM_<ID>_PROVIDER` (`openai` | `gemini` | `google` | `deepseek` | `pi` | `claude-code`),
 `LLM_<ID>_MODEL` ou `LLM_<ID>_MODEL_NAME` (`:136`, alias), `LLM_<ID>_API_KEY` (inline,
 alternativa) ou `LLM_<ID>_API_KEY_ENV` (indireção — prefira esta), `LLM_<ID>_BASE_URL`,
 `LLM_<ID>_RATE_LIMIT`, `LLM_<ID>_NAME`, `LLM_<ID>_ENABLED`, `LLM_<ID>_OVERWRITE`,
@@ -456,6 +456,13 @@ alternativa) ou `LLM_<ID>_API_KEY_ENV` (indireção — prefira esta), `LLM_<ID>
 (hífen → underscore, maiúsculas), então `openai-luna` → prefixo `LLM_OPENAI_LUNA`.
 
 Lidas pelo código e ausentes desta lista: `LLM_CLIENTS` (fallback genérico, `multi_llm_config.py:227`); `LLM_API_URL_<GROUP>` (`:182`); `LLM_SECOND_RATE_LIMITE_ABSTRACT` (a grafia é a do código, `:59`); `LLM_API_BASE_URL` (`LLMSelectPapersByAbstract.py:242`, `LLMSelectPapersByAbstractOneOnOne.py:240`, `LLMSelectPapersByAbstractOneOnOneAsync.py:332`). Clients `pi` usam o `overwrite` do próprio YAML e ignoram `LLM_OVERWRITE_*`. `LLM_SECOND_RATE_LIMITE_ABSTRACT` também vale como rate limit do fallback do full-text (`LLMSelectPapersByFullTextAsync.py:227-229`).
+
+O provider `claude-code` vota pelo CLI `claude -p` com o login da assinatura do Claude Code e
+**não usa chave**: o loader aceita o client sem `*_API_KEY` (`multi_llm_config.py`,
+`_KEYLESS_PROVIDERS`). Variáveis próprias: `LLM_<ID>_EFFORT` (`low`…`max`),
+`LLM_<ID>_MAX_CONCURRENT` (default 4) e `LLM_<ID>_TIMEOUT_SECONDS` (5..230, default 200).
+Id, `NAME` e modelo sem underscore, senão o client é descartado. Exemplo e regras em
+`.agents/skills/slr-llm-config/SKILL.md`, seção "Clients claude-code".
 
 ### 6.3 Regras de precedência (importante e pouco óbvia)
 
