@@ -6,7 +6,7 @@ import requests
 import pandas as pd
 from difflib import SequenceMatcher as seq_math
 from dotenv import load_dotenv
-from src.BibliographicIdentity import apply_verified_doi, resolve_candidates, scopus_proposal
+from src.BibliographicIdentity import apply_verified_doi, resolve_candidates, scopus_proposal, title_query_term
 from src.BibTex import read_bibtex, write_bibtex
 from src.Database import create_lancedb_instance, save_bibliographic_database, fetch_bibliographic_database
 
@@ -119,7 +119,7 @@ def get_doi_by_title_from_scopus(dict_val) -> str:
     }
     headers = {**headers, **HEADERS}
     params = {
-        "query": f"TITLE({title})"
+        "query": f"TITLE({title_query_term(title)})"
     }
     try:
         response = requests.get(url, headers=headers, params=params, timeout=15)
@@ -218,7 +218,7 @@ def get_doi_by_title_from_datacite(dict_val) -> str:
     url = "https://api.datacite.org/dois"
     
     params = {
-        "query": f"titles.title:({title})"
+        "query": f"titles.title:({title_query_term(title)})"
     }
     headers = HEADERS.copy()
     try:

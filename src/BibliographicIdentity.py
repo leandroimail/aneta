@@ -50,6 +50,16 @@ def url_dois(entry):
             yield doi_value(re.split(r"[?#]", url, 1)[0])
 
 
+def title_query_term(title):
+    """Reescreve o título para uso em TITLE(...) do Scopus e titles.title:(...) do DataCite."""
+    # Sintaxe de consulta (400/500 ou zero resultados): agrupadores, aspas, curingas, campo e operadores.
+    text = re.sub(r'[()\[\]{}<>"?*:^~!\\]', " ", title)
+    # AND/OR/NOT em maiúsculas são operadores no DataCite; em minúsculas são palavras do título.
+    text = re.sub(r"\b(?:AND|OR|NOT)\b", lambda found: found[0].lower(), text)
+    # Hífen no início de palavra é lido como NOT; o hífen dentro da palavra fica.
+    return " ".join(re.sub(r"(?<!\w)-+", " ", text).split())
+
+
 def title_matches(entry, title, subtitle=""):
     wanted = words(entry.get("title"))
     variants = [words(title)]
