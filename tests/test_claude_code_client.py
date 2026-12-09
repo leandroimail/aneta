@@ -65,13 +65,14 @@ def test_loader_claude_code_concorrencia(monkeypatch):
     assert cfg.thinking is None
 
 
-def test_loader_claude_code_sem_modelo_no_config_descarta(monkeypatch, capsys):
-    """O modelo vem só do config: sem LLM_<ID>_MODEL, o client é descartado."""
+def test_loader_claude_code_sem_modelo_usa_opus(monkeypatch):
+    """Sem LLM_<ID>_MODEL no config, o provider usa o Opus como padrão."""
     monkeypatch.setenv("LLM_CLIENTS_ABSTRACT", "claude-x")
     monkeypatch.setenv("LLM_CLAUDE_X_PROVIDER", "claude-code")
 
-    assert load_llm_client_configs("ABSTRACT") == []
-    assert "modelo não configurado" in capsys.readouterr().out
+    [cfg] = load_llm_client_configs("ABSTRACT")
+
+    assert cfg.model_name == "claude-opus-5-5"
 
 
 def test_loader_rejeita_underscore_no_nome(monkeypatch, capsys):

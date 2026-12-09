@@ -46,7 +46,7 @@ consolidated per DOI and turned into a decision by the inclusion clause
 LLM_CLIENTS_FULL_TEXT=deepseek_full,google_full,openai_full
 
 LLM_DEEPSEEK_FULL_PROVIDER=deepseek          # openai | google | gemini | deepseek | claude-code
-LLM_DEEPSEEK_FULL_MODEL=deepseek-v4-pro
+LLM_DEEPSEEK_FULL_MODEL=<id do modelo, definido pelo humano>
 LLM_DEEPSEEK_FULL_API_KEY_ENV=DEEPSEEK_API_KEY   # name of the env var with the key
 LLM_DEEPSEEK_FULL_BASE_URL=https://api.deepseek.com
 LLM_DEEPSEEK_FULL_USE_JSON_SCHEMA=false
@@ -54,10 +54,11 @@ LLM_DEEPSEEK_FULL_RATE_LIMIT=3
 LLM_OVERWRITE_FULL_TEXT=false                # false = resume (skip already-answered)
 ```
 
-Known-good model names (verified against the providers): DeepSeek **`deepseek-v4-pro`**
-(larger) / `deepseek-v4-flash` (cheap); Google `gemini-3.1-flash-lite` (1M context, cheap);
-OpenAI `gpt-5.4-nano` (cheap). Prefer 3 independent providers so a majority vote is
-meaningful. For full text, pick large-context models and keep `RATE_LIMIT` modest
+**Do not name or pick models in this skill.** The models are the human's choice and live in
+the config: `config/.env` (`LLM_<ID>_MODEL`) and `config/pi_fast.yaml` (`model`). Read the
+current panel with `validate_llm_groups.py`. To check that a pi model still exists, use
+`pi --list-models` (needs a logged-in provider). Prefer 3 independent providers so a majority
+vote is meaningful. For full text, pick large-context models and keep `RATE_LIMIT` modest
 (prompts are big); `FULLTEXT_MAX_CHARS` in `.conf` bounds the text sent.
 
 > Gotcha: `LLM_OVERWRITE_<GROUP>=true` disables resume — every run reprocesses all papers.
