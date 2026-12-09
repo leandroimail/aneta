@@ -80,7 +80,7 @@ Formato `CHAVE=valor` (lido como variáveis de ambiente). Principais grupos:
 - `DOWNLOAD_MAX_CONCURRENT` (default `8`) — concorrência de `--download_pdf_async`.
 - `DOWNLOAD_BROWSER_CONCURRENT` — concorrência do download por navegador (Playwright).
 - `SCOPUS_VIEW`, `SPRINGER_EXCLUDE_BIBLIOGRAPHY` — ajustes finos por base (ver
-  [busca-dsl.md](busca-dsl.md)).
+  [DSL de busca](../../src/SeachDataBases/API_QUERY_SYNTAX.md)).
 
 ---
 
@@ -113,7 +113,7 @@ placeholders `{{questions}}`, `{{accepted_criteria}}`, etc.).
 
 - **Liga/desliga bases**: `arxiv`, `science_direct`, `spring_nature`, `acm` (não
   suportada para busca), `web_of_science`, `ieee`, `scopus` (`true`/`false`).
-- **`search_string`**: a query na DSL do Aneta (ver [busca-dsl.md](busca-dsl.md)).
+- **`search_string`**: a query na DSL do Aneta (ver [DSL de busca](../../src/SeachDataBases/API_QUERY_SYNTAX.md)).
 - **`filter_string`**: cláusula SQL `WHERE` (DuckDB) do filtro de escopo aplicado após a
   busca, sobre `title`, `abstract`, `keywords`, `jcr`, `scimago`, `year`,
   `type_publication`, `publication`.

@@ -106,4 +106,4 @@ Caches e estado:
   confirma cada passo. Ver [facilitador.md](facilitador.md).
 - **Precisão de busca por API.** Cada base tem limitações próprias (campos, curingas,
   paginação); a tradução da DSL e o filtro local em DuckDB recuperam a precisão. Ver
-  [busca-dsl.md](busca-dsl.md) e `src/SeachDataBases/API_QUERY_SYNTAX.md`.
+  `src/SeachDataBases/API_QUERY_SYNTAX.md`.

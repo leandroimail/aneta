@@ -45,7 +45,7 @@ config/research_questions.yaml
         config/fulltext_base_prompts.yaml
                     ↓ votos yes/no por artigo
         .data/OUTPUTS/raw_responses/<cliente>/response_*_raw.txt
-                    ↓ consolidação por DOI
+                    ↓ consolidação por `_response_id` (posição `response_N`; o DOI é só campo carregado)
         combined_responses_consolidated.json
           → is_relevant_yes_percent, principal_research_question_yes_percent,
             ac1_yes_percent, rc1_yes_percent, <campo>_total_count, total_responses
@@ -69,7 +69,7 @@ pegam o tipo de erro que só aparece no meio da triagem (painel incompatível co
 SQL que não parseia, protocolo sem chave obrigatória).
 
 ```bash
-# Uma vez, na raiz do repo:
+# Uma vez, na raiz do repo (Python 3.12.7+; no Windows, se o padrão for 3.14, defina `ANETA_PYTHON` com o caminho de um 3.12):
 PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
 ```
 
@@ -184,7 +184,7 @@ filter_string: >
 | Flag | API | Chave em `config/.env` |
 |---|---|---|
 | `arxiv` | sim | nenhuma |
-| `science_direct` | sim | `ELSEVIER_API_KEY` |
+| `science_direct` | sim | `ELSEVIER_API_KEY` (lida em `science_direct/search_metadata.py:19`) |
 | `spring_nature` | sim | `SPRINGER_API_KEY` |
 | `web_of_science` | sim | `WEB_OF_SCIENCE_KEY` |
 | `ieee` | sim | `IEEE_API_KEY` |
@@ -192,11 +192,11 @@ filter_string: >
 | `acm` | **não** | — (habilitar gera warning; `validate_search.py:110-111`) |
 
 As chaves são lidas em `src/SeachDataBases/*/search.py` (ex.: `ieee/search.py:21`,
-`scopus/search.py:13`, `spring_nature/search.py:15`, `web_of_science/search_start.py:19`).
+`scopus/search_get.py:16` (importado por `Search.py:10`), `spring_nature/search.py:15`, `web_of_science/search_start.py:19`).
 
 ### 4.2 `search_string` — a DSL do Aneta
 
-A mesma string é traduzida para a sintaxe nativa de cada base (`src/Search.py:25-28`) **e**
+A mesma string é traduzida para a sintaxe nativa de cada base (`query_language.translate`, chamada pelo módulo de cada base, ex.: `src/SeachDataBases/arxiv/search.py:13`; `src/Search.py:25-28` só lê e valida) **e**
 injetada no prompt como `{{query}}` (`LLMUtils.py:208`, `LLMSelectPapersByFullTextAsync.py:76`).
 O LLM vê a query usada — ela influencia o voto.
 
@@ -225,15 +225,17 @@ Não confunda com o filtro de votação (que é outro arquivo, outra tabela, out
 > (`src/BibTex.py:102`, `dic["base"] = arq.split(".")[0]`). Renomear ou reempacotar os
 > `.bib` muda essa coluna sem aviso — e os CSVs de resumo dependem dela.
 
-Durante a consulta, os textos são **lowercased** e `year` vira int
-(`Selection.py:468-475`); a capitalização original é restaurada depois
+Durante a consulta, só `keywords`, `abstract`, `title`, `jcr`, `scimago`, `publication` e `type_publication` viram minúsculas, e `year` vira int. `base`, `author` e `doi` mantêm a caixa
+(`Selection.py:468-475`); a capitalização original é restaurada depois, exceto em `keywords`, que já vem minúscula de `standardize_bib` (`Selection.py:153`)
 (`remove_old_columns`, `Selection.py:482-503`). Escreva o SQL contra os valores
 **minúsculos** e use `lower(...)` quando quiser tolerar variação.
 
+**Ano ausente vira `0`** (`Selection.py:475`): `year >= 2021` descarta em silêncio os registros sem ano. Se quiser mantê-los, escreva `(year = 0 OR year >= 2021)`. Um ano malformado de 4 ou mais caracteres, sem dígitos de ano, pode levantar exceção já em `pre_include` (`src/Selection.py:437`), antes do SQL.
+
 **Pegadinhas de SQL:**
 
-- `type_publication` **só existe** se os `.bib` de origem tiverem esse campo
-  (`Selection.py:500-502`). Sem ele, o `WHERE` estoura com binder error do DuckDB.
+- `type_publication` **sempre existe**: vem de `ENTRYTYPE`, normalizado em `proceedings`, `article`, `book` ou `misc` (`Selection.py:89-101`, `:125-126`, `:473`). Filtre por esses valores, não pelos literais do BibTeX.
+  Os `.bib` de origem não precisam ter esse campo.
 - `filter_string` é lido de **caminho hardcoded** relativo ao CWD:
   `os.path.abspath("config/search_config.yaml")` (`Selection.py:513`). Rodar de fora da
   raiz do repo quebra.
@@ -255,6 +257,8 @@ deduplicação (`TYPE_DEDUPLICATION`, `default` ou `fuzzy`). Hoje tudo isso é n
 ### 4.4 Auditoria de escopo (obrigatória antes da triagem)
 
 Rode o SQL contra um snapshot BibTeX **enriquecido** e examine o que foi retido e removido:
+
+> **Limite desta auditoria:** `validate_search.py` lê o `.bib` com `read_bibtex`, sem `join_bib`/`add_base` e sem `standardize_bib`. Assim, não existe a coluna `base`, `ENTRYTYPE` não é normalizado e `jcr`/`scimago` não são calculados. Um filtro que use essas colunas pode passar na auditoria e se comportar diferente no `--selection`. Além disso, a auditoria pula `loop_json` (`src/Config.py:104-112`): `publication` fica vazio (sem os aliases `journal`/`booktitle`), `keywords` não recebe a união de aliases nem a troca `,`→`;`, `year` não lê `date` e costuma virar 0, e os textos não são limpos de espaços. Um filtro em `base` dá erro de binder no DuckDB, não passa; `jcr`/`scimago` só existem se o enriquecimento já os gravou. Confira também a contagem de registros que o `--selection` produz de fato.
 
 ```bash
 "$PY" .agents/skills/slr-search-strategy/scripts/validate_search.py config/search_config.yaml \
@@ -302,7 +306,7 @@ resposta `<f>`:
 `<f>_yes_count`, `<f>_no_count`, `<f>_other_count`, `<f>_total_count`,
 `<f>_yes_percent`, `<f>_no_percent`, `<f>_other_percent`
 
-Mais `total_responses`, `providers`, `models`, `id`, `doi`, `article_title`.
+Mais `total_responses`, `providers`, `models`, `id`, `doi`, `article_title`, `article_abstract`, `article_keywords`, `_response_id`, `_source_bibtex_id` e `text_sha256` (`LLMUtilExcel.py:713-726`). O agrupamento é por `_response_id` (`:709`), não por DOI.
 
 ### 5.2 A cláusula também gera a motivação
 
@@ -310,6 +314,8 @@ Não há texto fixo de justificativa no código: cada comparação `coluna OP n�
 vira `coluna=valor (OP limiar ✓/✗)` na planilha de decisão
 (`FilterRelevantPapers.py:489`, `:528-557`). Editar a cláusula atualiza a motivação
 automaticamente.
+
+> **Limite:** a motivação lista cada predicado atômico com ✓/✗, sem considerar `AND`/`OR`. Num `OR`, um artigo selecionado pode mostrar ✗ em um dos ramos. A planilha explica os predicados, não a lógica da decisão.
 
 Consequência prática: **escreva a cláusula de forma "flat"** (comparações atômicas com
 número). Se usar função (`avg(...)`, `count(...)`), o reconhecedor de predicados não casa e a
@@ -335,9 +341,11 @@ Duas consequências:
 - Ao trocar o painel, as pastas de votos antigos ficam no diretório e contaminam a
   contagem. Arquive-as ou decida conscientemente mantê-las.
 
-#### Caso real neste repositório (verificado)
+#### Caso registrado (não reproduzível neste checkout)
 
-O estado atual do checkout é um exemplo vivo desse desvio:
+Este caso foi observado em um checkout com `.data/` e `config/.env` preenchidos. Num checkout limpo ele não se reproduz: use-o como ilustração do mecanismo, não como estado atual.
+
+O desvio observado foi:
 
 - `LLM_CLIENTS_ABSTRACT` resolve **3** clientes (`deepseek-chat`, `google-flash`,
   `openai-luna`); `LLM_CLIENTS_FULL_TEXT` resolve **3** ids **diferentes**
@@ -380,6 +388,7 @@ pelo número resolvido — não pelo número de pastas que sobraram no diretóri
 
 ### 5.4 Regras de estilo
 
+- **Denominador do percentual:** `<campo>_yes_percent` divide por `<campo>_total_count` (votos respondidos, incluindo `other`), não pelo tamanho do painel (`LLMUtilExcel.py:765-767`, `:786-790`). "65% = 4 de 5" só vale se os cinco responderem; uma abstenção muda o denominador.
 - Guardas de mínimo de votos (`total_responses >= N` ou `<campo>_total_count >= N`) são
   obrigatórias por convenção — sem elas, um único voto decide o artigo. O validador emite
   **WARN**, não FAIL (`validate_filter.py:61-63`; o exit 1 ocorre só com `issues`,
@@ -446,6 +455,8 @@ alternativa) ou `LLM_<ID>_API_KEY_ENV` (indireção — prefira esta), `LLM_<ID>
 `LLM_IS_REASONER_<GROUP>` (`:162-163`). O id é normalizado
 (hífen → underscore, maiúsculas), então `openai-luna` → prefixo `LLM_OPENAI_LUNA`.
 
+Lidas pelo código e ausentes desta lista: `LLM_CLIENTS` (fallback genérico, `multi_llm_config.py:227`); `LLM_API_URL_<GROUP>` (`:182`); `LLM_SECOND_RATE_LIMITE_ABSTRACT` (a grafia é a do código, `:59`); `LLM_API_BASE_URL` (`LLMSelectPapersByAbstract.py:242`, `LLMSelectPapersByAbstractOneOnOne.py:240`, `LLMSelectPapersByAbstractOneOnOneAsync.py:332`). Clients `pi` usam o `overwrite` do próprio YAML e ignoram `LLM_OVERWRITE_*`. `LLM_SECOND_RATE_LIMITE_ABSTRACT` também vale como rate limit do fallback do full-text (`LLMSelectPapersByFullTextAsync.py:227-229`).
+
 ### 6.3 Regras de precedência (importante e pouco óbvia)
 
 Com `LLM_CLIENTS_<GRUPO>` **vazio** (`multi_llm_config.py:289-306`):
@@ -455,7 +466,7 @@ Com `LLM_CLIENTS_<GRUPO>` **vazio** (`multi_llm_config.py:289-306`):
 2. Sem legado, os clients `pi` do YAML assumem.
 3. Sem ambos, nenhum client → a triagem levanta `ValueError`.
 
-Ou seja: **para usar clients `pi`, é obrigatório citar os ids no roster** do grupo.
+Ou seja: **se o roster do grupo não estiver vazio, para usar clients `pi` é obrigatório citar os ids nele.** Com roster vazio e sem legado, os clients `pi` de `config/pi_fast.yaml` rodam automaticamente (`multi_llm_config.py:300-304`).
 
 ### 6.4 Modelos
 
@@ -482,6 +493,8 @@ painel.
 ---
 
 ## 7. `config/pi_fast.yaml` — clients do harness `pi` (opcional)
+
+> Trecho ilustrativo. O arquivo real do repositório declara quatro clients (`pi-luna`, `pi-deepseek`, `pi-glm`, `pi-minimax`), todos em `ABSTRACT` e `FULL_TEXT`.
 
 Triagem via CLI `pi` local, usando a assinatura do coding-plan de cada provider em vez de
 crédito de API. **Sem chaves** — a autenticação é a do `pi` local.
@@ -510,17 +523,17 @@ Regras rígidas (`src/GenerativeAI/pi_config.py`):
 - `groups` ⊆ `{ABSTRACT, FULL_TEXT}` (`PI_VALID_GROUPS` em `:34`; checagem em `:136-140`).
 - Chave desconhecida no client → **erro** (`:93-97`). Chave desconhecida no topo → erro
   (`:204-207`); em `defaults` → erro (`:213-216`).
-- O binário `pi` precisa estar no PATH (`PI_BIN`, default `pi`) — `pi_client.py:75`.
+- O binário `pi` precisa estar no PATH (`PI_BIN`, default `pi`) — `pi_client.py:75`. **Instalação:** `npm install -g @earendil-works/pi-coding-agent` (o pacote `@mariozechner/pi-coding-agent` está depreciado). O `ensure_env.sh` instala sozinho quando `config/pi_fast.yaml` declara clients. A autenticação de cada provider é do próprio `pi`; confirme os modelos com `pi --list-models`.
+- **Erros de YAML não derrubam a execução:** a exceção é capturada no loader (`src/GenerativeAI/multi_llm_config.py:233-241`), que imprime `[pi_fast] ✗ YAML de clients pi inválido — clients pi ignorados: …` (ou `… com sintaxe inválida …`, `multi_llm_config.py:237` e `:240`) e segue sem os clients pi. Verifique esse aviso no log antes de rodar.
 - Arquivo ausente → feature **silenciosamente desligada** (`pi_config.py:197`, `return []`).
-  `PI_FAST_CONFIG_PATH` apontando para arquivo inexistente → **levanta `ValueError`**
-  (`:196`).
+  `PI_FAST_CONFIG_PATH` apontando para arquivo inexistente → **levanta `ValueError`** (`pi_config.py:196`), mas o loader captura esse erro, como acima.
 
 ---
 
 ## 8. `config/general_config.yaml` — interruptores de pipeline
 
 > **Leia antes de usar as tabelas abaixo:** a coluna "Valor atual" é o valor **do YAML
-> vigente neste checkout**, não um default do código. No runtime, **chave ausente = OFF**
+> vigente neste checkout**, não um default do código. No runtime, **chave ausente = OFF** nas chaves de enriquecimento e download (exceção: a bibliometria assíncrona tem defaults `True` em `BibliometryAsync.py:340`, `:457`, `:462`; declare cada chave em vez de confiar no default)
 > (`config.get("enrich_bibtex_doi")`, `EnrichBibtexAsync.py:1078`;
 > `config.get('enable_playwright_download', False)`, `DonwloadPapers.py:1401`). Ou seja,
 > **omitir uma chave desliga a etapa sem aviso**. Escreva todas as chaves explicitamente no
@@ -556,7 +569,7 @@ por IP, ex.: VPN) → PyPaperBot (sci-hub, último recurso).
 > Se a sua instituição não permite sci-hub, deixe `enable_PyPaperBot_download: false` e
 > registre a decisão no `protocol.md`.
 > O loader do download cai num dict mínimo em qualquer exceção de parse
-> (`DonwloadPapers.py:580-585`) — cascata desliga **sem erro visível**.
+> (`DonwloadPapers.py:580-585`) — cascata desliga **quase sem erro visível**: o loader imprime `Erro ao carregar configurações` (`DonwloadPapers.py:581`) e segue com um dict mínimo, em que `enable_playwright_download` e `enable_save_md_to_lost_papers` viram `False`.
 
 ### Bibliometria
 
@@ -572,8 +585,7 @@ por IP, ex.: VPN) → PyPaperBot (sci-hub, último recurso).
 > desatualizado para o fluxo assíncrono.
 >
 > `bibliometry_generate_r_plots` **não exige R**: `src/BibliometryNative.py` é a
-> reimplementação em Python dos plots do `src/Bibliometry/RunBibliometrix.r` (chamado em
-> `BibliometryAsync.py:462-464`). Instalar R à toa é trabalho desnecessário.
+> reimplementação em Python dos plots, chamada por `BibliometryAsync.py:463-464`. Nenhum `.py` chama `src/Bibliometry/RunBibliometrix.r`. Instalar R à toa é trabalho desnecessário.
 
 ---
 
@@ -593,6 +605,8 @@ O filtro de full-text tem default para tudo (`FilterRelevantPapers.py:1601-1612`
 
 ### Tabela de caminhos
 
+> **A coluna "Default" mistura valores do `.conf` com defaults do código.** Pela validação por código, `BIB_FILE` e `BIB_FILE_DOWNLOAD_PDF` têm default com ponto no código (`.OUTPUTS/select_bibs.bib`, `aneta.py:141` e `:73`), `PATH_JCR` e `PATH_SCIMAGO` defaultam para vazio (`src/Config.py:67` e `:70`), e `FILTER_LLM_CONFIG_PATH` não tem default (`src/FilterRelevantPapers.py:139`). `PATH_DATA` aparece acima como `.data`, que é o valor do `.conf`; o default do código é `Data` (`src/Search.py:18`, `src/Config.py:21`). Confirme o valor em uso antes de depender do default.
+
 | Chave | Default | Papel |
 |---|---|---|
 | `PATH_DATA` | `.data` | raiz de todos os dados e saídas |
@@ -608,6 +622,8 @@ O filtro de full-text tem default para tudo (`FilterRelevantPapers.py:1601-1612`
 
 ### Leitura de PDF (Docling)
 
+> `TABLES_OUTPUT_FOLDER` e `IMAGES_OUTPUT_FOLDER` têm o mesmo risco de caminho do markdown: o código usa `OUTPUTS/tables` e `OUTPUTS/images` por padrão (`PDFReader.py:1057-1058`), enquanto o `.conf` usa `PDFs/tables` e `PDFs/images`. Defina os dois explicitamente.
+
 `PDF_PRE_SELECTION_FOLDER` / `PDF_POST_SELECTION_FOLDER`, `PDF_PROCESSING_MODE`
 (`pre`|`post`|`both`), `PDF_MAX_CONCURRENT`, `PDF_TIMEOUT_SECONDS`,
 `GENERATE_MARKDOWN_OUTPUT`, `MARKDOWN_OUTPUT_FOLDER`, `GENERATE_TABLES_OUTPUT`,
@@ -620,16 +636,16 @@ O filtro de full-text tem default para tudo (`FilterRelevantPapers.py:1601-1612`
 > o full-text procurar em `PDFs/markdowns`, o markdown não é encontrado e o pipeline cai
 > silenciosamente no PyMuPDF. O consumidor do markdown na triagem full-text é
 > `src/GenerativeAI/PDFTextExtract.py`. O `.conf` atual já traz
-> `MARKDOWN_OUTPUT_FOLDER="PDFs/markdowns"` (`.conf:18`) — o坑 é evitável por herança.
+> `MARKDOWN_OUTPUT_FOLDER="PDFs/markdowns"` (`.conf:18`) — o problema é evitável por herança.
 >
-> O `--read_pdfs` exige **docling** instalado (import lazy em `aneta.py:37`); o
+> O `--read_pdfs` exige **docling** instalado (import lazy em `aneta.py:322-323`); o
 > `enable_playwright_download` exige Chrome/CDP.
 
 ### Variáveis deprecated (não usar numa revisão nova)
 
 `RUN_DEPRECATED_JOBS`, `PATH_ACM`, `PATH_SPRINGER` habilitam o scraping legacy de
 ACM/Springer via `--deprecated_abstract` (`aneta.py:132-137`, `src/Config.py:27-28`).
-Não fazem parte de uma revisão nova — deixe como estão ou zerar, mas não habilite a flag.
+Não fazem parte de uma revisão nova — não defina a variável: o código checa presença (`os.getenv(..., 0)`) e a string `"0"` é truthy. Para desligar, remova a linha ou deixe o valor vazio. O `.conf` atual tem `RUN_DEPRECATED_JOBS=1` (linha 37).
 
 ### Variáveis sem default no `.conf` (fallback no código)
 
@@ -637,7 +653,7 @@ Não fazem parte de uma revisão nova — deixe como estão ou zerar, mas não h
 `DOWNLOAD_BROWSER_CONCURRENT` (8, `DonwloadPapers.py:1413`), `DOWNLOAD_CDP_CONCURRENT`
 (1, `:2014`), `MAX_SEARCH_RESULTS`, `PAGE_SIZE`, `SCOPUS_VIEW`,
 `SPRINGER_EXCLUDE_BIBLIOGRAPHY`, `ANETA_SEARCH_EDITION`, `ANETA_CACHE_DIR`, `PI_BIN`,
-`PI_FAST_CONFIG_PATH`, `FULLTEXT_MAX_CHARS` (400000).
+`PI_FAST_CONFIG_PATH`. (`FULLTEXT_MAX_CHARS` já está no `.conf:63`, com o mesmo default do código.)
 
 > **`DOWNLOAD_MAX_CONCURRENT` tem default que depende do caminho:**
 > `--download_pdf_async` usa **8** (`aneta.py:115`, com piso `max(2, workers)` em `:118`);
@@ -657,6 +673,7 @@ Não fazem parte de uma revisão nova — deixe como estão ou zerar, mas não h
 |---|---|---|
 | `OPENALEX_API_KEY` | `BibliometryAsync.py:178`, `Proceedings.py:33` | metadados OpenAlex na bibliometria |
 | `CROSSREF_EMAIL` | `BibliometryAsync.py:93` | fallback do `mailto` do Crossref |
+| `PATH_INCLUDE_FILE`, `PATH_EXLUDE_FILE`, `PATH_EXLUDE_MANUAL_FILE` | `.conf:40-42`; `src/Config.py:42/46/50` | listas de palavras do `--selection` (vazias hoje) |
 | `LLM_REQUESTS_PER_SECOND` | `multi_llm_config.py:107-113` | fallback global de rate limit |
 | `LLM_RATE_LIMIT_<GROUP>` | `multi_llm_config.py:58-62` | rate limit por grupo |
 | `LLM_API_KEY_SIMPLE` / `LLM_MODEL_SIMPLE` | `multi_llm_config.py:167-197` | modo single-LLM legado |
@@ -664,10 +681,10 @@ Não fazem parte de uma revisão nova — deixe como estão ou zerar, mas não h
 > `DOI_FILE` está no `.conf:6` mas **nenhum código o lê** — é chave morta. O `--selection`
 > grava `DOIs.txt` com nome fixo (`Selection.py:885`).
 
-### Chaves do `.conf` documentadas no catálogo mas ausentes do `.conf` atual
+### Chaves do `.conf` atual que as tabelas acima não citam
 
 `FINAL_PAPERS_OUTPUT`, `FINAL_EXCLUDED_PAPERS_OUTPUT`, `FILTER_LLM_RESPONSES_FULLTEXT_PATH`,
-`SELECTION_DECISIONS_FULLTEXT_EXCEL_OUTPUT` — todas com default no código
+`SELECTION_DECISIONS_FULLTEXT_EXCEL_OUTPUT` — estão no `.conf` atual (linhas 56-61) e coincidem com o default do código
 (`FilterRelevantPapers.py:1601-1612`, `:1622-1627`). Mantenha os defaults: o relatório do
 pipeline e o `--export_final` resolvem esses mesmos nomes (`PipelineReport.py:285`,
 `ExportFinalResults.py:241-243`).
@@ -734,7 +751,7 @@ PY="$(bash .agents/skills/aneta-runner/scripts/ensure_env.sh "$PWD")"
   config/filter_accept_results_llm_fulltext.yaml --panel-size N_FULL_TEXT
 
 # 5. Detecção de fase / funil (escreve pipeline_report.md, pipeline_funnel.csv,
-#    pipeline_metrics.json e pipeline_log.jsonl em .data/OUTPUTS)
+#    pipeline_metrics.json em .data/OUTPUTS; `pipeline_log.jsonl` é anexado pelas etapas, não por este comando)
 PYTHONUNBUFFERED=1 "$PY" aneta.py --pipeline_report >/dev/null 2>&1 || true
 ```
 
@@ -755,10 +772,11 @@ Checklist de conteúdo:
 - [ ] `config/.env` não está no índice do git
 - [ ] `protocol.md` escrito e consistente com o YAML
 - [ ] `PATH_DATA` isolado para esta revisão (valor **novo**, não `.data`)
-- [ ] Todas as chaves de `general_config.yaml` escritas explicitamente (ausente = OFF)
+- [ ] Todas as chaves de `general_config.yaml` escritas explicitamente (ausente = OFF, exceto bibliometria assíncrona)
 - [ ] `DOWNLOAD_MAX_CONCURRENT` definido explicitamente
 - [ ] `MARKDOWN_OUTPUT_FOLDER` = `PDFs/markdowns` (casa com `FOLDER_SAVE_PDF`)
 - [ ] docling instalado (para `--read_pdfs`) e Chrome disponível (para Playwright)
+- [ ] `pi` instalado se houver clients pi (`npm install -g @earendil-works/pi-coding-agent`; o `ensure_env.sh` faz isso) e autenticado em cada provider
 
 ---
 
@@ -801,11 +819,11 @@ Checklist de conteúdo:
    subpasta de `raw_responses*/`; votos de um LLM que saiu do painel continuam contando.
 10. **Vote guard incompatível com o painel.** Com 3 votadores, `total_responses >= 4` nunca
     é verdadeiro e nada é selecionado. `validate_filter.py --panel-size` pega isso.
-11. **`filter_string` usa colunas implícitas.** `type_publication` só existe se o `.bib`
-    tiver o campo; `year` é int; textos são minúsculos durante a query.
+11. **`filter_string` usa colunas implícitas.** `type_publication` sempre existe (vem de `ENTRYTYPE`)
+    `year` ausente vira 0; só alguns textos são minúsculos durante a query.
 12. **O cache de busca é compartilhado entre revisões**
     (`~/.cache/aneta/search/<base>/<sha>.zip`, chave = base + query + `MAX_SEARCH_RESULTS` +
-    `PAGE_SIZE` + `SCOPUS_VIEW` + `ANETA_SEARCH_EDITION`). Mesma query → **reaproveita os
+    `PAGE_SIZE` + `ANETA_SEARCH_EDITION` + constante de esquema (`SCOPUS_VIEW` só entra para Scopus); só Springer soma `SPRINGER_EXCLUDE_BIBLIOGRAPHY`. A raiz pode ser trocada por `ANETA_CACHE_DIR`). Mesma query → **reaproveita os
     resultados da revisão anterior**. Desejável para reprodutibilidade, surpreendente se não
     for intencional; bumpe `ANETA_SEARCH_EDITION` para forçar nova coleta.
 13. **O README documenta um formato de `LLM_CLIENTS_*` desatualizado** (JSON em vez de CSV
@@ -823,9 +841,9 @@ Checklist de conteúdo:
     chamada **sem** `base_dir`) enquanto a leitura procura
     `<PATH_DATA>/OUTPUTS/processed_responses/final_json` (`:287-290`). Com
     `PATH_DATA ≠ .data`, o cache nunca é reaproveitado (reprocessamento a cada
-    `--process_responses`) e fica uma pasta `.data` fantasma no repo.
+    `--process_responses`) e fica uma pasta `.data` fantasma no repo. O mesmo ocorre no full-text: `run_process_responses_fulltext` (`aneta.py:429-431`) passa `raw_responses_fulltext` e grava o cache no `.data` do repo.
 17. **Dependências de runtime não são config.** `--read_pdfs` exige **docling**
-    (import lazy em `aneta.py:37`); `enable_playwright_download` exige Chrome/CDP.
+    (import lazy em `aneta.py:322-323`); `enable_playwright_download` exige Chrome/CDP.
 
 ---
 
@@ -836,20 +854,20 @@ Todos os caminhos resolvidos sob `PATH_DATA`. Rodar **da raiz do repo**.
 ```bash
 # Fase 1 — Busca
 "$PY" aneta.py --search
-"$PY" aneta.py --enrich_async          # obrigatório antes do --selection
+"$PY" aneta.py --enrich_async          # recomendado antes do --selection; refaça após cada --search
 "$PY" aneta.py --selection             # aplica filter_string + dedup
 
 # Fase 2 — Triagem por abstract
 "$PY" aneta.py --abstract_classifier_llm_one_on_one_async
-"$PY" aneta.py --process_responses     # consolida votos por DOI
+"$PY" aneta.py --process_responses     # consolida votos por `_response_id`
 "$PY" aneta.py --filter_relevant_papers # aplica a cláusula SQL -> relevant_papers.json
 
 # Fase 2.5 — Bibliometria (opcional)
 "$PY" aneta.py --bibliometry_async --stage post_abstract
 
 # Fase 3 — Aquisição
-"$PY" aneta.py --download_pdf_async     # ou --download_pdf_assisted
-"$PY" aneta.py --read_pdfs              # docling -> markdown (necessário p/ full-text)
+"$PY" aneta.py --download_pdf_async     # alternativa só para os faltantes; precisa de terminal (sem TTY não faz nada): --download_pdf_assisted
+"$PY" aneta.py --read_pdfs              # docling -> markdown (opcional; sem markdown, o full-text extrai o PDF com PyMuPDF)
 
 # Fase 4 — Triagem por texto completo
 "$PY" aneta.py --fulltext_classifier_llm_async
@@ -866,6 +884,8 @@ Todos os caminhos resolvidos sob `PATH_DATA`. Rodar **da raiz do repo**.
 
 Atalhos: `--select_abstracts` = `--process_responses` + `--filter_relevant_papers`;
 `--select_fulltext` = `--process_responses_fulltext` + `--filter_final_papers`.
+
+Flags do `aneta.py` que este guia não cita (versões síncronas e auxiliares): `--enrich`, `--bibliometry`, `--abstract_classifier_llm`, `--abstract_classifier_llm_one_on_one`, `--fulltext_classifier_llm`, `--bibtex_to_json`, `--download_pdf`, `--download_pdf_fast`. Modificadores: `--llm MODELO_OU_ID` (classifica só com um LLM), `--bib CAMINHO` (bibliometria) e `--stage both`. Lista completa em `aneta.py:494-531`.
 
 Fluxo de artefatos:
 
@@ -925,3 +945,20 @@ Antes de iniciar uma revisão nova sobre o mesmo checkout:
 | `src/GenerativeAI/abstract_base_prompts_one_on_one.yaml` | raro (idem) | humano |
 | `ImpactFiles/*.csv` | não (dado, não config) | — |
 | `config/Deprecated/**` | **não** (manter no-op) | — |
+
+---
+
+## 17. Lacunas operacionais
+
+Itens que mudam o resultado da revisão e que as seções anteriores não cobriam (achados da validação por código):
+
+- **Re-rodar `--search` substitui o corpus enriquecido.** O cache troca `.bibs/<fonte>` inteiro a cada busca (`src/SearchCache.py:57-74`, `src/Search.py:35-37`). Depois de qualquer `--search`, rode `--enrich_async` de novo.
+- **Full-text sem `.md` e sem `.pdf`** vai para `pending` e não é excluído (`src/GenerativeAI/LLMSelectPapersByFullTextAsync.py:167-170`). Resolva esses casos antes de fechar a triagem.
+- **`--download_pdf_assisted` precisa de terminal:** usa `input()` (`src/DonwloadPapers.py:1887`) e prompts de Cloudflare (`:1793`). Sem TTY, o `EOFError` é tratado e a etapa retorna sem baixar nada.
+- **Pastas de PDF:** `--read_pdfs` lê `PDFs_PreSelection` e `PDFs` (`src/PDFReader.py:707`, `:838-839`), conforme `PDF_PROCESSING_MODE` (`.conf:34`).
+- **Dependências:** docling é obrigatório em `pyproject.toml` e está comentado em `requirements.txt`. O PyMuPDF é o fallback real do full-text (`pyproject.toml:57`, `requirements.txt:43`).
+- **Setup:** `config/.env` não vai para o git. Copie-o do checkout de origem para o novo; não copie `.slr-archive/` com ele. O `protocol.md` é criado por revisão.
+- **Windows:** `ensure_env.sh` usa `Scripts/python.exe`, ignora o stub `python3` da Microsoft Store, exige Python ≥ 3.12.7 e prefere 3.12. Com 3.14, o `numpy<2` tenta compilar e falha (observado). `ANETA_PYTHON` vale só na criação do venv (um venv existente é mantido) e não aceita caminho com espaços. O script instala o `pi` quando `config/pi_fast.yaml` declara clients (um client com `enabled: false` ainda conta como uso).
+- **Prompt legado:** `src/GenerativeAI/abstract_base_prompts.yaml` ainda é usado por `run_prepare_base_prompt` (`src/GenerativeAI/LLMUtils.py:157`; `src/GenerativeAI/LLMSelectPapersByAbstract.py:649`), além do template one-on-one que este guia cita.
+- **`PROJECT_PATH`** é definido em `aneta.py:44-46`. Sem ele, `LLMUtils.py:153` e `:232` caem em `src/GenerativeAI`.
+- **`validate_filter.py` sem `--panel-size`** pula a checagem de guardas impossíveis (`.agents/skills/slr-inclusion-criteria/scripts/validate_filter.py:64-65`). Passe sempre o tamanho do painel.

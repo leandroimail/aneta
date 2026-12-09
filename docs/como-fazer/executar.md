@@ -16,7 +16,7 @@ Se quiser conduzir a revisão com confirmação passo a passo por agentes, veja
 
 ### Opção A — bootstrap do `aneta-runner` (recomendado neste repositório)
 
-É a forma usada pelo facilitador. O script tenta `~/.cache/aneta-run-venv/bin/python`; se
+É a forma usada pelo facilitador. O script tenta `~/.cache/aneta-run-venv/bin/python` (ou `Scripts/python.exe` no Windows); se
 faltar ou falhar um *import-check*, cria o venv e instala as dependências centrais, então
 imprime **só o caminho do Python** em stdout:
 

@@ -19,11 +19,18 @@ coding-plan (OpenAI Codex, OpenCode Go, Z.ai) em vez de crédito por token de AP
 - Timeout por chamada: 200s default (mata o grupo de processos do CLI); o full-text
   corta o artigo em 240s — o kill interno sempre ganha a corrida.
 - **PATH_DATA**: clients pi gravam/lê em `<PATH_DATA>/OUTPUTS/...` como qualquer
-  outro client; a consolidação (`--process_responses*`) também honra `PATH_DATA`
+  outro client; a consolidação (`--process_responses*`) também deveria honrar `PATH_DATA`, mas o cache `final_json` grava em `<repo>/.data` (armadilha 16 do guia de nova revisão)
   (o `base_dir` passado é o próprio diretório de dados) e resolve a legenda de
   research questions como best-effort (base_dir → `PROJECT_PATH` → cwd).
 - Os raws são salvos **por artigo, imediatamente** (fix B1) — um timeout do pi no
   meio do lote não desalinha o resume dos demais papers.
+
+## Instalação
+
+`npm install -g @earendil-works/pi-coding-agent` (o pacote `@mariozechner/pi-coding-agent` está
+depreciado). O `ensure_env.sh` instala o `pi` automaticamente quando `config/pi_fast.yaml` declara
+clients. A autenticação de cada provider fica no próprio `pi`; confirme os modelos com
+`pi --list-models`.
 
 ## Configuração (`config/pi_fast.yaml`)
 
@@ -39,14 +46,20 @@ clients:
     provider: openai-codex
     model: gpt-5.6-luna
   - id: pi-deepseek
-    groups: [FULL_TEXT]
+    groups: [ABSTRACT, FULL_TEXT]
     provider: opencode-go
     model: deepseek-v4-flash
   - id: pi-glm
-    groups: [ABSTRACT]
+    groups: [ABSTRACT, FULL_TEXT]
     provider: zai
     model: glm-5.2
+  - id: pi-minimax
+    groups: [ABSTRACT, FULL_TEXT]
+    provider: minimax
+    model: MiniMax-M3
 ```
+
+Este trecho reproduz o `config/pi_fast.yaml` do repositório, que declara os quatro clients acima.
 
 - Provedores/modelos válidos: `pi --list-models`. Override do caminho do arquivo:
   env `PI_FAST_CONFIG_PATH`.

@@ -1,7 +1,7 @@
 # Triagem multi-LLM e cláusula de inclusão
 
 Esta é a decisão central do Aneta. Em vez de um único modelo decidir, **vários LLMs
-classificam cada paper de forma independente**, os votos são **consolidados por DOI**, e a
+classificam cada paper de forma independente**, os votos são **consolidados por `_response_id`** (a posição do voto no lote, não o DOI), e a
 inclusão é decidida por uma **cláusula SQL escrita por um humano** sobre esses votos.
 Resultado: cada decisão é auditável e o motivo fica registrado por artigo.
 
@@ -78,7 +78,7 @@ Dois contratos que sustentam essa retomada (fixes de 2026-09-05):
   O fix vale para o async **e** para o one-on-one síncrono; o modo batch continua
   gravando 1 raw por LLM (não por artigo). Os
   clients pi só rodam no fluxo async.
-- **`PATH_DATA` honrado de ponta a ponta**: classificação, consolidação
+- **`PATH_DATA` honrado, exceto o cache `final_json`** (ver armadilha 16 em `nova-revisao-configuracao.md`): classificação, consolidação
   (`--process_responses*`, que usa `<PATH_DATA>/OUTPUTS/...` como base) e filtro
   operam no mesmo diretório de dados; a legenda de research questions é resolvida
   como best-effort (base_dir → `PROJECT_PATH` → cwd, em `Config/` ou `config/`).
@@ -99,7 +99,7 @@ de dúvida ou falta de informação, o modelo **deve** responder `no`. Só
 
 ---
 
-## 3. Consolidação por DOI
+## 3. Consolidação por `_response_id`
 
 `--process_responses` (abstract) e `--process_responses_fulltext` (texto completo) leem
 todas as subpastas de `raw_responses*/` (uma por LLM) e **mesclam as respostas do mesmo
