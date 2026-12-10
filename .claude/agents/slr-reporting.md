@@ -28,7 +28,10 @@ Executes Phase 6: the funnel report and the final delivery package.
 3. Export the deliverable (confirm with the human first):
    --export_final      → .data/OUTPUTS/final_results/ with:
                           final_papers.bib, final_papers.json, final_excluded_papers.json,
-                          final_papers_report.md, the decision/score spreadsheets,
+                          final_papers_report.md, the decision spreadsheets of both
+                          screening stages (selection_decisions.xlsx for the abstracts,
+                          selection_decisions_fulltext.xlsx for the full text), the full-text
+                          score spreadsheet (combined_responses_fulltext_consolidated.xlsx),
                           the pipeline report (md/csv/json), pdfs/ (selected PDFs), LEIA-ME.md
    --export_final is idempotent (it clears the folder first) and regenerates the report.
 
