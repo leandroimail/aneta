@@ -34,6 +34,7 @@ abstract and full-text screening agents (same skill, different stage).
 | Full text | `combined_responses_fulltext_consolidated.json` | `selection_decisions_fulltext.xlsx` |
 
 (All under `.data/OUTPUTS/processed_responses/`; resolve via `.conf` if customized.)
+`--export_final` copies both decision spreadsheets into the delivery folder.
 
 ## Method
 

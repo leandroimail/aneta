@@ -97,7 +97,7 @@ safely**: re-running the same classifier skips already-answered papers (DOI-awar
 | Full-text select | `--select_fulltext` | `--process_responses_fulltext` then `--filter_final_papers` |
 | Bibliometry | `--bibliometry_async --stage final` | Phase 5; see `slr-bibliometry` |
 | Report | `--pipeline_report` | funnel md/csv/json |
-| Export | `--export_final` | delivery folder with PDFs + bib + reports |
+| Export | `--export_final` | delivery folder with PDFs + bib + reports + the decision spreadsheets of both screening stages |
 
 ### Modifiers
 

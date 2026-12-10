@@ -2,7 +2,8 @@
 Exporta os RESULTADOS FINAIS do SLR para uma pasta única (cópia), pronta para entrega:
   - PDFs dos artigos SELECIONADOS no final (texto completo) → <pasta>/pdfs/
   - BibTeX final (final_papers.bib) e final_papers.json
-  - Relatório final do filtro (final_papers_report.md) e as planilhas de decisão/notas
+  - Relatório final do filtro (final_papers_report.md), as planilhas de decisão das duas
+    triagens (resumo e texto completo) e a planilha de notas do texto completo
   - Relatório do pipeline (funil PRISMA): pipeline_report.md/.csv + pipeline_metrics.json
   - LEIA-ME.md com o resumo do que foi exportado
 
@@ -240,6 +241,8 @@ def _build_delivery(dest: str) -> Optional[str]:
         _j("OUTPUTS/processed_responses/final_papers_report.md"),
         _j(os.getenv("FINAL_EXCLUDED_PAPERS_OUTPUT",
                      "OUTPUTS/processed_responses/final_excluded_papers.json")),
+        _j(os.getenv("SELECTION_DECISIONS_EXCEL_OUTPUT",
+                     "OUTPUTS/processed_responses/selection_decisions.xlsx")),
         _j(os.getenv("SELECTION_DECISIONS_FULLTEXT_EXCEL_OUTPUT",
                      "OUTPUTS/processed_responses/selection_decisions_fulltext.xlsx")),
         _j("OUTPUTS/processed_responses/combined_responses_fulltext_consolidated.xlsx"),
@@ -318,7 +321,9 @@ def _build_delivery(dest: str) -> Optional[str]:
         "- `final_papers.bib` — BibTeX dos artigos selecionados no final",
         "- `final_papers.json` / `final_excluded_papers.json` — incluídos / excluídos",
         "- `final_papers_report.md` — relatório do filtro final (decisão por artigo)",
-        "- `selection_decisions_fulltext.xlsx` — planilha de decisão (selecionados/rejeitados/motivo)",
+        "- `selection_decisions.xlsx` — planilha de decisão por resumo (selecionados/rejeitados/motivo)",
+        "- `selection_decisions_fulltext.xlsx` — planilha de decisão por texto completo "
+        "(selecionados/rejeitados/motivo)",
         "- `combined_responses_fulltext_consolidated.xlsx` — planilha de notas por critério",
         "- `pipeline_report.md` / `pipeline_funnel.csv` / `pipeline_metrics.json` — funil do pipeline",
         "- `pdfs/` — PDFs dos artigos selecionados",

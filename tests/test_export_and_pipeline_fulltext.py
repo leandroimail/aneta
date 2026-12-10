@@ -58,6 +58,22 @@ def test_export_final_results(tmp_path, monkeypatch):
     assert os.path.exists(os.path.join(dest, "LEIA-ME.md"))
 
 
+def test_export_includes_decisions_of_both_screening_stages(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH_DATA", str(tmp_path))
+    from src.ExportFinalResults import export_final_results
+
+    out = tmp_path / "OUTPUTS"
+    _w(str(out / "final_papers.bib"), "@article{a, doi={10.1/a}}")
+    _w(str(out / "processed_responses" / "selection_decisions.xlsx"), "abstract")
+    _w(str(out / "processed_responses" / "selection_decisions_fulltext.xlsx"), "fulltext")
+
+    delivery = tmp_path / "deliver"
+    export_final_results(str(delivery))
+    assert (delivery / "selection_decisions.xlsx").read_text() == "abstract"
+    assert (delivery / "selection_decisions_fulltext.xlsx").read_text() == "fulltext"
+    assert "`selection_decisions.xlsx`" in (delivery / "LEIA-ME.md").read_text(encoding="utf-8")
+
+
 def test_selected_dois_fallback_to_bib(tmp_path):
     from src.ExportFinalResults import _selected_dois
     bib = tmp_path / "f.bib"
