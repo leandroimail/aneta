@@ -1438,6 +1438,43 @@ def batch_download_playwright(failed_entries, pdf_dir, logs, skip_validation=Fal
     return still_failed
 
 
+# Mínimo de palavras para um HTML convertido contar como texto de artigo. Uma página de
+# redirecionamento ou de bloqueio tem poucas dezenas de palavras.
+MIN_MARKDOWN_WORDS = 300
+_META_REFRESH_RE = re.compile(
+    r"""<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]*?content\s*=\s*["']\s*\d+\s*;\s*url\s*=\s*['"]?([^'">]+)""",
+    re.IGNORECASE,
+)
+
+
+def _meta_refresh_target(base_url: str, html_content: str) -> Optional[str]:
+    """Devolve a URL de destino de um <meta http-equiv="refresh">, ou None."""
+    import html as html_lib
+    from urllib.parse import urljoin
+    match = _META_REFRESH_RE.search(html_content or "")
+    if not match:
+        return None
+    return urljoin(base_url, html_lib.unescape(match.group(1).strip()))
+
+
+def fetch_article_html(url: str, max_hops: int = 3):
+    """
+    Baixa o HTML de um artigo e segue os redirecionamentos por <meta refresh>.
+
+    O `requests` só segue redirecionamentos HTTP. Editoras como a Elsevier respondem 200 com
+    uma página "Redirecting" que aponta para o artigo por <meta refresh>.
+    """
+    response = requests.get(url, timeout=20, headers=HEADERS, allow_redirects=True)
+    for _ in range(max_hops):
+        if response.status_code != 200:
+            break
+        target = _meta_refresh_target(response.url, response.text)
+        if not target:
+            break
+        response = requests.get(target, timeout=20, headers=HEADERS, allow_redirects=True)
+    return response
+
+
 def batch_download_pypaperbot(failed_entries, pdf_dir, logs, skip_validation=False):
     """
     Tenta baixar em lote todos os artigos falhos usando o PyPaperBot.
@@ -1529,12 +1566,15 @@ def batch_download_pypaperbot(failed_entries, pdf_dir, logs, skip_validation=Fal
             print(f"Tentando baixar HTML para {doi} e converter para Markdown...")
             
             try:
-                response = requests.get(doi_url, timeout=20, headers=HEADERS, allow_redirects=True)
-                if response.status_code == 200:
+                response = fetch_article_html(doi_url)
+                markdown_content = md(response.text, heading_style="ATX") if response.status_code == 200 else ""
+                if response.status_code == 200 and len(markdown_content.split()) < MIN_MARKDOWN_WORDS:
+                    print(f"HTML de {doi} não tem texto de artigo (redirecionamento ou bloqueio). Markdown não salvo.")
+                    logs["failed"].append(f"{doi} -> Falha em todas as estratégias (HTML sem texto de artigo)")
+                elif response.status_code == 200:
                     temp_html = os.path.join(tempfile.gettempdir(), sanitize_filename(doi) + ".html")
                     with open(temp_html, "w", encoding="utf-8") as f:
                         f.write(response.text)
-                    markdown_content = md(response.text, heading_style="ATX")
                     markdown_dir = os.path.join(pdf_dir, "markdown")
                     os.makedirs(markdown_dir, exist_ok=True)
                     md_filename = sanitize_filename(doi) + ".md"
@@ -1909,12 +1949,17 @@ def download_assisted(bibtex_path=None, pdf_dir=None, skip_validation=False):
 
 
 def _find_chrome():
-    """Localiza o binário do Google Chrome instalado (macOS/Linux)."""
+    """Localiza o binário do Google Chrome instalado (macOS/Linux/Windows)."""
     import shutil
     candidates = [
         "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         "/Applications/Chromium.app/Contents/MacOS/Chromium",
     ]
+    # Windows: o Chrome não fica no PATH; a instalação padrão usa uma destas pastas.
+    for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"),
+                 os.environ.get("LOCALAPPDATA")):
+        if base:
+            candidates.append(os.path.join(base, "Google", "Chrome", "Application", "chrome.exe"))
     for c in candidates:
         if os.path.exists(c):
             return c

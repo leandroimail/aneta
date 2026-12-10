@@ -296,3 +296,82 @@ def test_assisted_mode_retries_an_invalid_existing_pdf(monkeypatch, tmp_path):
     assert [entry["doi"] for entry in received] == [doi]
     assert not pdf_path.exists()
     assert len(list(pdf_dir.glob("pdf-invalido-*/*.pdf"))) == 1
+
+
+ELSEVIER_REDIRECT_PAGE = (
+    "<html><head><title>Redirecting</title>"
+    "<meta HTTP-EQUIV=\"REFRESH\" content=\"2; url='/retrieve/articleSelectSinglePerm?"
+    "Redirect=https%3A%2F%2Fwww.sciencedirect.com%2Fscience%2Farticle%2Fpii%2FS1&amp;key=abc'\"/>"
+    "</head><body><table><tr><td></td></tr></table></body></html>"
+)
+
+
+def _markdown_fallback(monkeypatch, tmp_path, pages):
+    """Roda só a etapa final (HTML para Markdown) com respostas HTTP simuladas por URL."""
+    requested = []
+
+    def fake_get(url, **kwargs):
+        requested.append(url)
+        status, text = pages[url]
+        return SimpleNamespace(status_code=status, text=text, url=url)
+
+    monkeypatch.setattr(downloader.requests, "get", fake_get)
+    # A etapa do Markdown só roda depois do PyPaperBot; o módulo falso não baixa nada.
+    monkeypatch.setitem(downloader.sys.modules, "PyPaperBot",
+                        SimpleNamespace(__main__=SimpleNamespace(main=lambda: None)))
+    monkeypatch.setattr(downloader, "load_config", lambda: {
+        "enable_PyPaperBot_download": True, "enable_save_md_to_lost_papers": True})
+    logs = {"downloaded": [], "failed": [], "markdown_saved": []}
+    downloader.batch_download_pypaperbot([{"doi": "10.1016/j.example.2021.1"}], str(tmp_path), logs)
+    return requested, logs, list((tmp_path / "markdown").glob("*.md")) if (tmp_path / "markdown").exists() else []
+
+
+def test_meta_refresh_target_resolves_relative_url_and_entities():
+    target = downloader._meta_refresh_target("https://linkinghub.elsevier.com/retrieve/pii/S1", ELSEVIER_REDIRECT_PAGE)
+    assert target == ("https://linkinghub.elsevier.com/retrieve/articleSelectSinglePerm?"
+                      "Redirect=https%3A%2F%2Fwww.sciencedirect.com%2Fscience%2Farticle%2Fpii%2FS1&key=abc")
+    assert downloader._meta_refresh_target("https://example.org", "<html><body>Article</body></html>") is None
+
+
+def test_markdown_fallback_does_not_save_a_redirect_page(monkeypatch, tmp_path):
+    doi_url = "https://doi.org/10.1016/j.example.2021.1"
+    target = downloader._meta_refresh_target(doi_url, ELSEVIER_REDIRECT_PAGE)
+    requested, logs, saved = _markdown_fallback(monkeypatch, tmp_path, {
+        doi_url: (200, ELSEVIER_REDIRECT_PAGE),
+        target: (200, ELSEVIER_REDIRECT_PAGE.replace("REFRESH", "X-NONE")),
+    })
+    assert requested == [doi_url, target]
+    assert saved == []
+    assert logs["markdown_saved"] == []
+    assert "HTML sem texto de artigo" in logs["failed"][0]
+
+
+def test_markdown_fallback_follows_meta_refresh_to_the_article(monkeypatch, tmp_path):
+    doi_url = "https://doi.org/10.1016/j.example.2021.1"
+    target = downloader._meta_refresh_target(doi_url, ELSEVIER_REDIRECT_PAGE)
+    article = "<html><body><h1>Schema matching</h1><p>" + "full text sentence " * 200 + "</p></body></html>"
+    requested, logs, saved = _markdown_fallback(monkeypatch, tmp_path, {
+        doi_url: (200, ELSEVIER_REDIRECT_PAGE), target: (200, article)})
+    assert requested == [doi_url, target]
+    assert len(saved) == 1
+    assert "# Schema matching" in saved[0].read_text(encoding="utf-8")
+    assert len(logs["markdown_saved"]) == 1 and logs["failed"] == []
+
+
+def test_markdown_fallback_reports_a_blocked_redirect_target(monkeypatch, tmp_path):
+    doi_url = "https://doi.org/10.1016/j.example.2021.1"
+    target = downloader._meta_refresh_target(doi_url, ELSEVIER_REDIRECT_PAGE)
+    _, logs, saved = _markdown_fallback(monkeypatch, tmp_path, {
+        doi_url: (200, ELSEVIER_REDIRECT_PAGE), target: (403, "<title>ScienceDirect</title>")})
+    assert saved == []
+    assert len(logs["failed"]) == 1
+
+
+def test_find_chrome_checks_windows_install_folders(monkeypatch, tmp_path):
+    chrome = tmp_path / "Google" / "Chrome" / "Application" / "chrome.exe"
+    chrome.parent.mkdir(parents=True)
+    chrome.write_bytes(b"")
+    monkeypatch.setenv("PROGRAMFILES", str(tmp_path))
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    monkeypatch.setattr(downloader.os.path, "exists", lambda path: path == str(chrome))
+    assert downloader._find_chrome() == str(chrome)
